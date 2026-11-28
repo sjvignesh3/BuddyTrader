@@ -187,3 +187,26 @@ test('header clicks: a new key starts at its natural direction, the same key fli
   assert.deepEqual(plain(L.nextSort({ key: 'dma', dir: 'asc' }, 'default')), { key: 'default', dir: 'asc' });
   assert.deepEqual(plain(L.nextSort(null, 'score')), { key: 'score', dir: 'desc' });
 });
+
+test('strategy slicer: a stock counts for a strategy only with a live signal', () => {
+  const L = load();
+  const rows = [
+    { symbol: 'A', signals: { envelope_200dma: 'BUY_ZONE', rally_20_percent: 'VALID' } },
+    { symbol: 'B', signals: { week52_high_low: 'OPPORTUNITY' } },
+    { symbol: 'C', signals: {} },
+    { symbol: 'D' },
+  ];
+  assert.deepEqual(plain(L.strategyCounts(rows)), { All: 4, envelope_200dma: 1, week52_high_low: 1, rally_20_percent: 1 });
+  assert.equal(L.inStrategy(rows[3], 'All'), true);
+  assert.equal(L.inStrategy(rows[3], 'envelope_200dma'), false);
+  assert.equal(L.inStrategy(rows[0], 'rally_20_percent'), true);
+});
+
+test('tab-title quote: price and signed change, tolerant of missing parts', () => {
+  const L = load();
+  assert.deepEqual(plain(L.parseTitleQuote('TCS 2,640.3 ▲ +4.89%')), { token: 'TCS', price: 2640.3, chgPct: 4.89 });
+  assert.deepEqual(plain(L.parseTitleQuote('INFY 1,020.5 ▼ −0.86% Unnamed')), { token: 'INFY', price: 1020.5, chgPct: -0.86 });
+  assert.deepEqual(plain(L.parseTitleQuote('NVDA 131.26')), { token: 'NVDA', price: 131.26, chgPct: null });
+  assert.equal(L.parseTitleQuote('Unnamed — TradingView'), null);
+  assert.equal(L.parseTitleQuote(''), null);
+});

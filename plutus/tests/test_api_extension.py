@@ -63,6 +63,17 @@ class TestStockEntry:
         assert ext.best_technical_status(results) == "BUY_ZONE"
         assert ext.funda_points(results) == 9
 
+    def test_strategy_signals_keep_only_live_technical_signals(self):
+        results = [
+            {"strategy_id": "envelope_200dma", "status": "OPPORTUNITY"},
+            {"strategy_id": "envelope_200dma", "status": "BUY_ZONE"},
+            {"strategy_id": "week52_high_low", "status": "NO_SIGNAL"},
+            {"strategy_id": "rally_20_percent", "status": "VALID"},
+            {"strategy_id": "fundamental_screener", "status": "PASS"},
+        ]
+        assert ext.strategy_signals(results) == {"envelope_200dma": "BUY_ZONE", "rally_20_percent": "VALID"}
+        assert ext.strategy_signals([]) == {}
+
     def test_funda_checks_keep_na_as_none(self):
         res = [{"strategy_id": "fundamental_screener", "metrics_snapshot": {"checks": [
             {"id": "a", "passed": True}, {"id": "b", "passed": False}, {"id": "c", "passed": None},
@@ -210,7 +221,9 @@ class TestBootstrap:
         assert tcs["cap"] == "Large"
         assert tcs["best_status"] == "OPPORTUNITY"        # newest result wins over old BUY_ZONE
         assert tcs["funda_points"] == 9
+        assert tcs["signals"] == {"envelope_200dma": "OPPORTUNITY"}
         infy = syms["INFY.NS"]
+        assert infy["signals"] == {}
         assert infy["cap"] == "Large"                     # manual fallback
         assert infy["best_status"] is None
         # per-rule chips: pass / fail / n/a per check id, labels once at the top

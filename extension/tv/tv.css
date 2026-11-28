@@ -454,3 +454,34 @@ body.px-switching div[data-dialog-name="symbol-search"] { opacity: 0 !important;
 .px-sz-alloc.px-sz-over { color: #fca5a5; font-weight: 700; }
 .px-sz-problem { color: #fca5a5; font-size: 11.5px; }
 .px-btn-secondary { background: var(--px-bg2); }
+
+/* ---- strategy slicer ---------------------------------------------------------- */
+.px-strat button.px-zero { opacity: .5; }
+.px-strat button.px-active { background: var(--px-accent2); border-color: #0d9488; }
+
+/* ---- docked mode: the chart makes room (TradingView re-reads this width on resize) ---- */
+body.px-dock-on .js-rootresizer__contents { width: calc(100% - var(--px-dock, 0px)) !important; }
+body.px-dock-on #px-tv-toggle { right: calc(var(--px-dock, 0px) + 6px); }
+#px-tv-panel.px-docked {
+  top: 0; right: 0; left: auto; height: 100vh; max-height: none; border-radius: 0; resize: none;
+  box-shadow: none; border-width: 0 0 0 1px;
+}
+#px-tv-panel.px-docked .px-header { cursor: default; }
+#px-tv-panel.px-docked .px-wide-btn { display: none; }
+#px-tv-drawer.px-docked { border-radius: 0; box-shadow: none; border-width: 0 0 0 1px; }
+.px-grip { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 6; }
+.px-docked > .px-grip { display: block; }
+.px-grip:hover, body.px-resizing .px-grip { background: var(--px-accent); opacity: .7; }
+body.px-resizing { user-select: none; cursor: ew-resize; }
+
+/* ---- chart drawings row -------------------------------------------------------- */
+.px-draw { border: 1px solid var(--px-border); border-radius: 8px; padding: 5px 7px; display: flex; flex-direction: column; gap: 5px; background: var(--px-bg); }
+.px-draw-line { display: flex; gap: 6px; align-items: center; min-width: 0; font-size: 11px; }
+.px-draw-ico { color: var(--px-gold); flex: 0 0 auto; }
+.px-draw-text { color: var(--px-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; font-variant-numeric: tabular-nums; }
+.px-draw-msg { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; color: var(--px-mute); }
+.px-draw-msg.px-ok { color: var(--px-green); }
+.px-draw-msg.px-warn { color: var(--px-amber); }
+.px-draw-msg.px-error { color: var(--px-red); }
+.px-draw-btns { display: flex; gap: 4px; align-items: center; }
+.px-draw-btns .px-small-btn { padding: 2px 7px; font-size: 11px; }

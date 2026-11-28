@@ -15,7 +15,7 @@
   if (window.__plutusTvLoaded) { if (typeof window.__plutusTvReload === 'function') window.__plutusTvReload(); return; }
   window.__plutusTvLoaded = true;
 
-  const S = window.PlutusSymbols, U = window.PlutusUI, SET = window.PlutusSettings, L = window.PlutusPanelLogic, C = window.PlutusCard, LK = window.PlutusLinks;
+  const S = window.PlutusSymbols, U = window.PlutusUI, SET = window.PlutusSettings, L = window.PlutusPanelLogic, C = window.PlutusCard, LK = window.PlutusLinks, DR = window.PlutusTvDrawings || null;
   const el = U.el, esc = U.esc, num = U.num;
 
   // ---- TradingView selectors (one place to fix after a TradingView redeploy) ----
@@ -38,6 +38,7 @@
 
   const LS_LAYOUT = 'plutus_tv_layout_v1';
   const LS_ACTIVE = 'plutus_tv_active_list_v1';
+  const LS_DOCK = 'plutus_tv_dock_v1';      // docked widths {panel, drawer}
   // Shared with the Screener walk-through pill (chrome.storage.local, not page storage).
   const NAV_KEY = 'plutus_nav';
   const DRAWER_W = 320;
@@ -55,6 +56,7 @@
     activeSymbol: null,         // Plutus form of what the chart shows
     region: 'IN',               // IN | US (F1)
     capFilter: 'All',
+    stratFilter: 'All',         // strategy slicer: All | strategy id
     sectorFilter: 'All',        // F2
     filter: '',
     sort: { key: 'default', dir: 'asc' },
@@ -85,6 +87,7 @@
   let filterBarEl;
   let panel, toggleBtn, listEl, headerEl, selectEl, slicerEl, labelsEl, regionEl, filterInput, sectorSelect, asofEl, liveEl, bannerEl, addRow, addInput, hintEl, focusBtn, linkBtn, heldEl, wideBtn, drawerBtn;
   let drawer, drawerBody, drawerTabsEl, drawerTitleEl, hoverEl, labelPop;
+  let stratEl, dockBtn, drawEl, lastPush = -1;
 
   // =============================================================================
   // Boot
@@ -97,15 +100,19 @@
     if (!st.settings.tvEnabled) panel.classList.add('px-collapsed');
     if (!st.settings.tvPanelOpen) panel.classList.add('px-collapsed');
     applyFocusMode();
+    applyDock();
     restoreActiveList();
     await loadAll();
     syncActiveSymbol();
     [400, 1200, 2500, 5000].forEach((ms) => setTimeout(syncActiveSymbol, ms));
     window.addEventListener('focus', syncActiveSymbol);
     observeTitle();
+    if (DR) DR.init({ enabled: () => !!st.settings.tvDrawings, auto: () => !!st.settings.tvDrawingsAuto, onChange: renderDraw, onSymbol: () => { syncActiveSymbol(); chartTick(); } });
     SET.onChange((s) => {
       const regionChanged = (s.tvRegion || 'IN') !== st.region;
+      const drawChanged = !!s.tvDrawings !== !!st.settings.tvDrawings || !!s.tvDrawingsAuto !== !!st.settings.tvDrawingsAuto;
       st.settings = s;
+      if (drawChanged && DR) DR.refresh();
       if (s.tvSort && (s.tvSort !== st.sort.key || (s.tvSortDir && s.tvSortDir !== st.sort.dir))) st.sort = { key: s.tvSort, dir: s.tvSortDir || (L.SORT_KEYS[s.tvSort] || L.SORT_KEYS.default).dir };
       if (regionChanged) setRegion(s.tvRegion === 'US' ? 'US' : 'IN', { silent: true });
       applyFocusMode(); renderAll(); scheduleLive(true);
@@ -238,6 +245,7 @@
       cap: L.capLabel(e),
       sector: L.sectorOf(e),
       status: e ? e.best_status : null,
+      signals: e ? e.signals || null : null,
       points: e ? e.funda_points : null,
       checks: e ? e.checks || null : null,
       tv: tvd, tvRes, tvScore: L.tvScore(tvRes),
@@ -311,6 +319,7 @@
     let rows = activeSymbols().map(rowFor);
     if (st.capFilter !== 'All') rows = rows.filter((r) => L.capMatches(st.capFilter, r.cap || 'Unknown'));
     if (st.sectorFilter !== 'All') rows = rows.filter((r) => st.sectorFilter === '__none__' ? !r.sector : r.sector === st.sectorFilter);
+    if (st.stratFilter !== 'All') rows = rows.filter((r) => L.inStrategy(r, st.stratFilter));
     const f = st.filter.trim().toUpperCase();
     if (f) rows = rows.filter((r) => r.plain.includes(f) || (r.name || '').toUpperCase().includes(f));
     if (chipsActive()) rows = rows.filter(passesChips);
@@ -367,7 +376,8 @@
       el('button', { class: 'px-icon-btn', title: 'Refresh Plutus data', text: '↻', onclick: () => refresh(true) }),
       focusBtn,
       el('button', { class: 'px-icon-btn', title: 'Open Plutus', text: '⌂', onclick: () => window.open(st.settings.webAppUrl, '_blank') }),
-      wideBtn = el('button', { class: 'px-icon-btn', title: 'Expand the panel (Alt+E)', text: '⤢', onclick: toggleWide }),
+      dockBtn = el('button', { class: 'px-icon-btn', title: 'Dock to the right edge: the chart makes room instead of being covered', text: '⇥', onclick: () => SET.save({ tvDock: !st.settings.tvDock }) }),
+      wideBtn = el('button', { class: 'px-icon-btn px-wide-btn', title: 'Expand the panel (Alt+E)', text: '⤢', onclick: toggleWide }),
       el('button', { class: 'px-icon-btn', title: 'Hide (Alt+W)', text: '✕', onclick: togglePanel }),
     ]);
     makeDraggable(header);
@@ -384,12 +394,16 @@
     selectEl = el('select', { class: 'px-select', title: 'Pool / watchlist / sector (← → to cycle)', onchange: onSelectList });
     panel.appendChild(el('div', { class: 'px-row' }, [
       selectEl,
+      el('button', { class: 'px-small-btn', title: 'Add the chart symbol to this list (I). On a pool or sector view it asks which watchlist.', text: '⊕', onclick: () => addChartSymbol() }),
       el('button', { class: 'px-small-btn', title: 'New watchlist', text: '＋', onclick: () => newListDialog() }),
     ]));
 
     // cap slicer
     slicerEl = el('div', { class: 'px-slicer' });
     panel.appendChild(slicerEl);
+    // strategy slicer: stocks with a live signal per Plutus strategy
+    stratEl = el('div', { class: 'px-slicer px-strat', style: 'display:none' });
+    panel.appendChild(stratEl);
     // label slicer (F13): one chip per watchlist that has members in this region
     labelsEl = el('div', { class: 'px-labels', style: 'display:none' });
     panel.appendChild(labelsEl);
@@ -417,13 +431,16 @@
     addRow = el('div', { style: 'display:flex;gap:6px' }, [addInput, el('button', { class: 'px-small-btn px-primary', text: 'Add', onclick: addSymbolsToActive })]);
     hintEl = el('div', { class: 'px-hint' });
     heldEl = el('div', { class: 'px-held', style: 'display:none' });
-    panel.appendChild(el('div', { class: 'px-footer' }, [heldEl, addRow, hintEl]));
+    drawEl = el('div', { class: 'px-draw', style: 'display:none' });
+    panel.appendChild(el('div', { class: 'px-footer' }, [heldEl, drawEl, addRow, hintEl]));
+    panel.appendChild(makeGrip('panel'));
 
     document.body.appendChild(panel);
     buildDrawer();
     hoverEl = el('div', { id: 'px-hover', class: 'px-collapsed' });
     document.body.appendChild(hoverEl);
     listEl.addEventListener('mouseleave', hideHover);
+    drawer.appendChild(makeGrip('drawer'));
     restoreLayout();
     panel.addEventListener('mouseup', () => { saveLayout(); positionDrawer(); });
     window.addEventListener('resize', positionDrawer);
@@ -431,7 +448,7 @@
     window.addEventListener('keydown', onKeyDown, true);
   }
 
-  function renderAll() { renderBanner(); renderRegion(); renderSelect(); renderSlicer(); renderLabels(); renderSectors(); renderCols(); renderList(); renderFilterBar(); renderHint(); renderAsOf(); renderHeld(); renderDrawer(); }
+  function renderAll() { renderBanner(); renderRegion(); renderSelect(); renderSlicer(); renderLabels(); renderSectors(); renderCols(); renderList(); renderFilterBar(); renderHint(); renderAsOf(); renderHeld(); renderDrawer(); renderDraw(); }
 
   function filterNames() {
     const names = [];
@@ -602,6 +619,8 @@
       const changed = [];
       Object.keys(r.quotes || {}).forEach((sym) => {
         const q = r.quotes[sym], prev = st.live.get(sym);
+        // The chart's own tick is fresher than the scanner for the symbol on screen.
+        if (prev && prev.src === 'chart' && sym === st.activeSymbol && Date.now() - prev.at < 60000) return;
         st.live.set(sym, q);
         if (!prev || prev.close !== q.close) changed.push([sym, prev ? Math.sign(q.close - prev.close) : 0]);
       });
@@ -640,7 +659,7 @@
   function setRegion(region, opts) {
     if (region !== 'IN' && region !== 'US') return;
     st.region = region;
-    st.capFilter = 'All'; st.sectorFilter = 'All'; st.labelFilter = null; st.filter = ''; if (filterInput) filterInput.value = '';
+    st.capFilter = 'All'; st.sectorFilter = 'All'; st.stratFilter = 'All'; st.labelFilter = null; st.filter = ''; if (filterInput) filterInput.value = '';
     if (!listInRegion(st.active)) { st.active = defaultList(); saveActiveList(); }
     if (!(opts && opts.silent)) SET.save({ tvRegion: region });
     renderRegion(); renderSelect(); renderSlicer(); renderLabels(); renderSectors(); renderList();
@@ -681,6 +700,25 @@
     ['All'].concat(buckets).forEach((c) => {
       slicerEl.appendChild(el('button', { class: c === st.capFilter ? 'px-active' : '', onclick: () => { st.capFilter = c; renderSlicer(); renderList(); } }, [
         c, el('span', { class: 'px-count', text: String(counts[c]) }),
+      ]));
+    });
+    renderStrat();
+  }
+
+  // ---- strategy slicer: which stocks have a live signal, per Plutus strategy ---
+  function renderStrat() {
+    if (!stratEl) return;
+    // Needs bootstrap v3 (`signals` per stock); an older API or cached payload simply hides the row.
+    if (!st.boot || !allStocks().some((s) => s.signals)) { stratEl.style.display = 'none'; st.stratFilter = 'All'; return; }
+    let rows = activeSymbols().map(rowFor);
+    if (st.capFilter !== 'All') rows = rows.filter((r) => L.capMatches(st.capFilter, r.cap || 'Unknown'));
+    if (st.sectorFilter !== 'All') rows = rows.filter((r) => st.sectorFilter === '__none__' ? !r.sector : r.sector === st.sectorFilter);
+    const counts = L.strategyCounts(rows);
+    stratEl.style.display = '';
+    stratEl.innerHTML = '';
+    [{ id: 'All', label: 'Any', title: 'No strategy filter' }].concat(L.STRATEGIES).forEach((s) => {
+      stratEl.appendChild(el('button', { class: (s.id === st.stratFilter ? 'px-active' : '') + (counts[s.id] ? '' : ' px-zero'), title: s.title + (s.id === 'All' ? '' : ' — stocks with a live signal (buy zone / opportunity / valid rally)'), onclick: () => { st.stratFilter = s.id; renderStrat(); renderList(); } }, [
+        s.label, el('span', { class: 'px-count', text: String(counts[s.id]) }),
       ]));
     });
   }
@@ -905,7 +943,7 @@
   function renderHint() {
     const space = st.settings.tvSpaceKeyNavigates;
     hintEl.innerHTML = '<span><kbd>↑</kbd><kbd>↓</kbd>' + (space ? '<kbd>Space</kbd>' : '') + ' stock</span><span><kbd>←</kbd><kbd>→</kbd> list</span>' +
-      '<span><kbd>Z</kbd> size</span><span><kbd>N</kbd> note</span><span><kbd>L</kbd> labels</span><span><kbd>B</kbd> bookmark</span><span><kbd>O</kbd> opportunity</span><span><kbd>S</kbd> screener</span><span><kbd>P</kbd> plutus</span><span><kbd>A</kbd> play area</span><span><kbd>Alt</kbd>+<kbd>D</kbd> drawer</span><span><kbd>Alt</kbd>+<kbd>W</kbd> panel</span><span><kbd>Alt</kbd>+<kbd>E</kbd> expand</span>';
+      '<span><kbd>Z</kbd> size</span><span><kbd>N</kbd> note</span><span><kbd>L</kbd> labels</span><span><kbd>B</kbd> bookmark</span><span><kbd>I</kbd> add chart</span><span><kbd>O</kbd> opportunity</span><span><kbd>S</kbd> screener</span><span><kbd>P</kbd> plutus</span><span><kbd>A</kbd> play area</span><span><kbd>Alt</kbd>+<kbd>D</kbd> drawer</span><span><kbd>Alt</kbd>+<kbd>W</kbd> panel</span><span><kbd>Alt</kbd>+<kbd>E</kbd> expand</span>';
     focusBtn.classList.toggle('px-on', !!st.settings.tvFocusMode);
     linkBtn.classList.toggle('px-on', !!st.settings.linkTabs);
     linkBtn.title = st.settings.linkTabs ? 'Tabs linked: Screener follows this chart and the chart follows Screener (click to unlink)' : 'Tabs not linked (click to link TradingView and Screener)';
@@ -915,7 +953,7 @@
   function togglePanel() {
     const collapsed = panel.classList.toggle('px-collapsed');
     SET.save({ tvPanelOpen: !collapsed });
-    positionDrawer();
+    applyDock();
     scheduleLive(true);
   }
 
@@ -943,7 +981,7 @@
   function makeDraggable(handle) {
     let sx, sy, sl, stp, dragging = false;
     handle.addEventListener('mousedown', (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button') || isDocked()) return;
       dragging = true; sx = e.clientX; sy = e.clientY;
       const r = panel.getBoundingClientRect(); sl = r.left; stp = r.top;
       panel.style.right = 'auto'; panel.style.left = sl + 'px'; panel.style.top = stp + 'px';
@@ -957,9 +995,10 @@
       positionDrawer();
     });
     window.addEventListener('mouseup', () => { if (dragging) { dragging = false; saveLayout(); positionDrawer(); } });
-    handle.addEventListener('dblclick', () => { panel.style.cssText = ''; panel.classList.remove('px-wide'); syncWideBtn(); try { localStorage.removeItem(LS_LAYOUT); } catch (e) { /* ignore */ } renderHeld(); positionDrawer(); });
+    handle.addEventListener('dblclick', () => { if (isDocked()) return; panel.style.cssText = ''; panel.classList.remove('px-wide'); syncWideBtn(); try { localStorage.removeItem(LS_LAYOUT); } catch (e) { /* ignore */ } renderHeld(); positionDrawer(); });
   }
   function saveLayout() {
+    if (isDocked()) return;
     try {
       const r = panel.getBoundingClientRect();
       const prev = JSON.parse(localStorage.getItem(LS_LAYOUT) || 'null') || {};
@@ -970,6 +1009,7 @@
     } catch (e) { /* ignore */ }
   }
   function restoreLayout() {
+    if (isDocked()) return;
     try {
       const l = JSON.parse(localStorage.getItem(LS_LAYOUT) || 'null');
       if (!l) return;
@@ -990,6 +1030,7 @@
    * edge, and the previous size comes back on collapse.
    */
   function toggleWide() {
+    if (isDocked()) return;
     const r = panel.getBoundingClientRect();
     const wide = !panel.classList.contains('px-wide');
     let w, h;
@@ -1021,6 +1062,66 @@
     wideBtn.textContent = wide ? '⤡' : '⤢';
     wideBtn.title = wide ? 'Restore the panel size (Alt+E)' : 'Expand the panel (Alt+E)';
     wideBtn.classList.toggle('px-on', wide);
+  }
+
+  // ---- docked mode: panel (and drawer) pinned to the right edge, the chart makes room ----
+  // TradingView lays the chart out from the width of .js-rootresizer__contents and re-reads it
+  // on a window resize event (verified on the live chart 2026-11-27): tv.css narrows that
+  // element by --px-dock and nudgeChart() fires the resize.
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function isDocked() { return !!(st.settings && st.settings.tvDock); }
+  function dockSizes() {
+    let d = {};
+    try { d = JSON.parse(localStorage.getItem(LS_DOCK) || 'null') || {}; } catch (e) { /* ignore */ }
+    const room = Math.max(400, window.innerWidth - 320);       // always leave some chart
+    const panelW = clamp(Number(d.panel) || 400, 390, Math.min(720, room));
+    return { panel: panelW, drawer: clamp(Number(d.drawer) || DRAWER_W, 240, Math.max(240, Math.min(560, room - panelW))) };
+  }
+  function saveDockSize(which, px) {
+    try {
+      const d = JSON.parse(localStorage.getItem(LS_DOCK) || 'null') || {};
+      if (px == null) delete d[which]; else d[which] = Math.round(px);
+      localStorage.setItem(LS_DOCK, JSON.stringify(d));
+    } catch (e) { /* ignore */ }
+  }
+  function nudgeChart() { [0, 120, 320].forEach((ms) => setTimeout(() => window.dispatchEvent(new Event('resize')), ms)); }
+  function applyDock(opts) {
+    if (!panel) return;
+    const docked = isDocked(), was = panel.classList.contains('px-docked');
+    if (docked && !was) { panel.classList.remove('px-wide'); panel.style.cssText = ''; panel.classList.add('px-docked'); syncWideBtn(); }
+    if (!docked && was) { panel.classList.remove('px-docked'); panel.style.cssText = ''; restoreLayout(); }
+    const open = docked && !panel.classList.contains('px-collapsed');
+    const sz = dockSizes();
+    if (docked) panel.style.width = sz.panel + 'px';
+    const push = open ? sz.panel + (st.settings.tvDrawerOpen ? sz.drawer : 0) : 0;
+    document.body.classList.toggle('px-dock-on', push > 0);
+    document.documentElement.style.setProperty('--px-dock', push + 'px');
+    if (dockBtn) { dockBtn.classList.toggle('px-on', docked); dockBtn.title = docked ? 'Docked: the chart makes room for the panel (click to float it again)' : 'Dock to the right edge: the chart makes room instead of being covered'; }
+    positionDrawer();
+    if (push !== lastPush) { lastPush = push; if (!(opts && opts.quiet)) nudgeChart(); }
+  }
+  /** Left-edge handle: drag to resize the docked panel / drawer, double-click for the default width. */
+  function makeGrip(which) {
+    const grip = el('div', { class: 'px-grip', title: 'Drag to resize · double-click to reset' });
+    let startX = 0, startW = 0, dragging = false;
+    grip.addEventListener('mousedown', (e) => {
+      if (!isDocked()) return;
+      dragging = true; startX = e.clientX; startW = dockSizes()[which];
+      document.body.classList.add('px-resizing');
+      e.preventDefault(); e.stopPropagation();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      saveDockSize(which, startW + (startX - e.clientX));
+      applyDock({ quiet: true });
+    });
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false; document.body.classList.remove('px-resizing');
+      nudgeChart();
+    });
+    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); saveDockSize(which, null); applyDock(); nudgeChart(); });
+    return grip;
   }
 
   // =============================================================================
@@ -1059,7 +1160,15 @@
     if (!drawer || !panel) return;
     const open = !!(st.settings && st.settings.tvDrawerOpen) && !panel.classList.contains('px-collapsed');
     drawer.classList.toggle('px-collapsed', !open);
+    drawer.classList.toggle('px-docked', isDocked());
     if (!open) return;
+    if (isDocked()) {
+      const sz = dockSizes();
+      drawer.style.left = 'auto'; drawer.style.right = sz.panel + 'px'; drawer.style.top = '0px';
+      drawer.style.width = sz.drawer + 'px'; drawer.style.height = '100vh';
+      return;
+    }
+    drawer.style.right = 'auto';
     const r = panel.getBoundingClientRect();
     const w = Math.min(DRAWER_W, Math.max(240, window.innerWidth - 40));
     let left = r.left - w - 8;
@@ -1071,7 +1180,7 @@
   }
   function renderDrawer() {
     if (!drawer) return;
-    positionDrawer();
+    applyDock();
     drawerBtn.classList.toggle('px-on', !!st.settings.tvDrawerOpen);
     drawerBtn.classList.toggle('px-dot', filtersActive());
     if (!st.settings.tvDrawerOpen) return;
@@ -1584,7 +1693,23 @@
     ['keydown', 'keypress', 'keyup'].forEach((t) => target.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
   }
 
+  /**
+   * Switch the chart. With per-symbol drawings on, the current symbol's drawings are saved and
+   * taken off the chart first (they cannot be reached once the chart shows another symbol).
+   */
+  let switchSeq = 0;
   function switchTo(symbol) {
+    if (!S.toTradingView(symbol)) return;
+    const my = ++switchSeq;
+    const needsClear = DR && st.settings.tvDrawings && st.settings.tvDrawingsAuto && detectChartSymbol() !== symbol;
+    if (!needsClear) { doSwitch(symbol); return; }
+    st.activeSymbol = symbol; highlightActive();
+    let gone = false;
+    const go = () => { if (gone || my !== switchSeq) return; gone = true; doSwitch(symbol); setTimeout(() => { if (!DR.state().ready && !DR.state().busy) DR.refresh(); }, 2500); };
+    DR.beforeSwitch().then(go, go);
+    setTimeout(go, 3000);                                  // never let a stuck bridge block the switch
+  }
+  function doSwitch(symbol) {
     const tvSym = S.toTradingView(symbol);
     if (!tvSym) return;
     st.activeSymbol = symbol;
@@ -1848,7 +1973,26 @@
   function observeTitle() {
     const t = document.querySelector('title');
     if (!t) return;
-    new MutationObserver(() => syncActiveSymbol()).observe(t, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(() => { syncActiveSymbol(); chartTick(); }).observe(t, { childList: true, characterData: true, subtree: true });
+  }
+  /**
+   * The tab title carries the chart's own last price ("INFY 1,020.5 ▼ −0.86%"): put it in the
+   * active symbol's row at once instead of waiting for the next scanner poll. Display only.
+   */
+  function chartTick() {
+    if (!st.settings || !st.settings.tvLivePrices || !st.activeSymbol || !listEl) return;
+    const q = L.parseTitleQuote(document.title);
+    if (!q) return;
+    const sym = st.activeSymbol;
+    if (S.toPlutus(q.token) !== sym) return;                 // the title still names the previous symbol
+    const prev = st.live.get(sym);
+    if (prev && prev.src === 'chart' && prev.close === q.price) { prev.at = Date.now(); return; }
+    st.live.set(sym, { close: q.price, chgPct: q.chgPct != null ? q.chgPct : (prev ? prev.chgPct : null), at: Date.now(), src: 'chart' });
+    const item = listEl.querySelector('.px-item[data-symbol="' + CSS.escape(sym) + '"]');
+    if (!item) return;
+    fillCells(item, rowFor(sym));
+    const dir = prev ? Math.sign(q.price - prev.close) : 0;
+    if (dir) { item.classList.remove('px-flash-up', 'px-flash-down'); void item.offsetWidth; item.classList.add(dir > 0 ? 'px-flash-up' : 'px-flash-down'); }
   }
 
   // =============================================================================
@@ -1876,6 +2020,7 @@
     else if (k === '/') { stop(); filterInput.focus(); filterInput.select(); }
     else if (k === 'n' || k === 'N') { stop(); noteDialog(currentSymbol()); }
     else if (k === 'b' || k === 'B') { stop(); bookmarkDialog(currentSymbol()); }
+    else if (k === 'i' || k === 'I') { stop(); addChartSymbol(); }
     else if (k === 'l' || k === 'L') { stop(); const sym = currentSymbol(); const row = sym && listEl.querySelector('.px-item[data-symbol="' + CSS.escape(sym) + '"]'); if (row) labelPopover(row, sym); }
     else if (k === 'o' || k === 'O') { stop(); opportunityDialog(currentSymbol()); }
     else if (k === 's' || k === 'S') { stop(); openScreener(currentSymbol()); }
@@ -1925,6 +2070,60 @@
       U.toast((res.added || []).length + ' added to ' + w.name, 'success');
     } catch (e) { U.toast(e.message, 'error'); }
   }
+  /** One click: put whatever the chart shows into the active watchlist (pool / sector views ask which list). */
+  async function addChartSymbol() {
+    const sym = detectChartSymbol();
+    if (!sym) { U.toast('Could not read the chart symbol', 'error'); return; }
+    const w = activeWatchlist();
+    if (!w) { bookmarkDialog(sym); return; }
+    if ((w.symbols || []).includes(sym)) { U.toast(S.toPlain(sym) + ' is already in ' + w.name, 'info', 1500); return; }
+    try {
+      await U.send({ type: 'watchlist.add', id: w.id, symbols: [sym] });
+      await reloadWatchlists();
+      st.activeSymbol = sym; highlightActive();
+      U.toast(S.toPlain(sym) + ' added to ' + w.name, 'success', 1500);
+    } catch (e) { U.toast(e.message, 'error'); }
+  }
+
+  // =============================================================================
+  // Chart drawings, saved per symbol (tv_drawings.js does the work)
+  // =============================================================================
+  function renderDraw(s) {
+    if (!drawEl) return;
+    if (!DR || !st.settings || !st.settings.tvDrawings) { drawEl.style.display = 'none'; return; }
+    s = (s && typeof s === 'object') ? s : DR.state();
+    const autoOn = !!st.settings.tvDrawingsAuto;
+    drawEl.style.display = '';
+    drawEl.innerHTML = '';
+    let text;
+    if (!s.available) text = 'Drawings: waiting for the chart (reload the tab after an extension update)';
+    else text = (s.symbol || '—') + ' · ' + s.saved + ' saved' + (s.busy ? ' · working…' : '');
+    const off = s.busy || !s.available;
+    const btn = (label, title, fn, cls) => { const b = el('button', { class: 'px-small-btn' + (cls ? ' ' + cls : ''), title, text: label, onclick: fn }); b.disabled = off; return b; };
+    const file = el('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
+    file.addEventListener('change', () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      f.text().then((t) => DR.importText(t)).then((n) => U.toast('Drawings imported for ' + n + ' symbols', 'success')).catch((e) => U.toast(e.message, 'error'));
+    });
+    drawEl.appendChild(el('div', { class: 'px-draw-line' }, [
+      el('span', { class: 'px-draw-ico', text: '✏' }),
+      el('span', { class: 'px-draw-text', text, title: 'Chart drawings are kept per symbol in this browser, so only the current symbol has its drawings on the TradingView chart.' }),
+      s.msg ? el('span', { class: 'px-draw-msg px-' + (s.tone || 'info'), text: s.msg, title: s.msg }) : null,
+    ]));
+    drawEl.appendChild(el('div', { class: 'px-draw-btns' }, [
+      btn('Save', 'Save the drawings on the chart for this symbol now', () => DR.saveNow()),
+      btn('Restore', 'Redraw the saved drawings of this symbol (replaces what is on the chart for it)', () => DR.restoreNow(false)),
+      btn('↶', 'Undo: bring back the set that the last save replaced', () => DR.restoreNow(true)),
+      autoOn ? null : btn('Clear', 'Take the drawings of this symbol off the chart (the saved set stays)', () => DR.clearChart()),
+      el('span', { class: 'px-header-spacer' }),
+      el('button', { class: 'px-small-btn', title: 'Export every saved drawing to a file (backup)', text: '⇩', onclick: () => DR.exportAll().catch((e) => U.toast(e.message, 'error')) }),
+      el('button', { class: 'px-small-btn', title: 'Import a drawings file (merged with what is saved)', text: '⇧', onclick: () => file.click() }),
+      el('button', { class: 'px-small-btn' + (autoOn ? ' px-primary' : ''), title: autoOn ? 'Auto: drawings are saved as you draw and swapped when the symbol changes (click for manual Save / Restore)' : 'Manual: nothing happens until you press Save / Restore (click for auto)', text: autoOn ? 'Auto' : 'Manual', onclick: () => SET.save({ tvDrawingsAuto: !autoOn }) }),
+      file,
+    ]));
+  }
+
   async function removeFromActive(symbol) {
     const w = activeWatchlist();
     if (!w) return;

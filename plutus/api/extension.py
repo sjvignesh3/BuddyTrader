@@ -35,7 +35,7 @@ from plutus.markets import US, market_of, us_exchange
 
 logger = logging.getLogger(__name__)
 
-BOOTSTRAP_VERSION = 2   # 2: per-stock `checks` + top-level `check_labels`
+BOOTSTRAP_VERSION = 3   # 2: per-stock `checks` + top-level `check_labels`; 3: per-stock `signals`
 
 # Same as frontend_v2/src/lib/rows.ts ATH_FALL_RULE — Large > 20 · Mid > 30 ·
 # Small & Micro > 40 (% fall from ATH before a stock counts as beaten down).
@@ -208,6 +208,23 @@ def best_technical_status(results: List[Dict[str, Any]]) -> Optional[str]:
     return best
 
 
+def strategy_signals(results: List[Dict[str, Any]]) -> Dict[str, str]:
+    """``{strategy_id: status}`` for the technical strategies that have a
+    live signal (BUY_ZONE / OPPORTUNITY / VALID) — the panel's strategy
+    slicer. The strongest status wins when a strategy appears twice."""
+    out: Dict[str, str] = {}
+    for r in results:
+        sid = r.get("strategy_id")
+        if sid not in TECHNICAL_STRATEGIES:
+            continue
+        st = str(r.get("status"))
+        if TECH_RANK.get(st, 0) < 2:
+            continue
+        if TECH_RANK[st] > TECH_RANK.get(out.get(str(sid), ""), 0):
+            out[str(sid)] = st
+    return out
+
+
 def funda_points(results: List[Dict[str, Any]]) -> Optional[int]:
     for r in results:
         if r.get("strategy_id") == FUNDAMENTAL_STRATEGY:
@@ -276,6 +293,7 @@ def stock_entry(stock: Dict[str, Any], snap: Optional[Dict[str, Any]],
         "pools": list(stock.get("pools") or []),
         "cap": cap,
         "best_status": best_technical_status(results),
+        "signals": strategy_signals(results),
         "funda_points": funda_points(results),
         "checks": funda_checks(results),
     }

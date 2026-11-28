@@ -28,7 +28,12 @@
     <button id="header-toolbar-symbol-search">INFY</button>
     <span>Fake TradingView · the panel on the right is the real extension UI</span>
   </div>
-  <div class="fake-chart"></div>
+  <div class="js-rootresizer__contents" style="position:absolute;inset:44px auto 0 0;width:100%">
+    <div class="fake-chart" style="inset:0"></div>
+    <div id="fake-drawings" style="position:absolute;left:16px;top:16px;font:12px ui-monospace,monospace;color:#facc15;white-space:pre"></div>
+    <button id="fake-draw" style="position:absolute;left:16px;top:120px">Draw a line (fake)</button>
+    <button id="fake-erase" style="position:absolute;left:150px;top:120px">Delete last line</button>
+  </div>
   <div class="note">Clicking a row only changes the fake toolbar label and the tab title (no real symbol search here). The service worker is stubbed with the fixture below; notes and watchlists live in memory.</div>
 
   <script>
@@ -44,6 +49,9 @@
       { symbol: 'CAT', plain: 'CAT', tv: 'NYSE:CAT', market: 'US', exchange: 'NYSE', name: 'Caterpillar', sector: 'Industrials', pools: ['USMEGA'], cap: null, best_status: null, funda_points: null, close: '395.20', below_200dma_pct: '-4.1', fall_from_ath_pct: '6.0', distance_from_52w_high_pct: '-6.0', price_change_1d_pct: '-0.7', market_cap: '188000000000' },
       { symbol: 'ETSY', plain: 'ETSY', tv: 'NASDAQ:ETSY', market: 'US', exchange: 'NASDAQ', name: 'Etsy', sector: 'Consumer Cyclical', pools: ['USMEGA'], cap: null, best_status: 'BUY_ZONE', funda_points: null, close: '52.10', below_200dma_pct: '18.0', fall_from_ath_pct: '83.0', distance_from_52w_high_pct: '-44.0', price_change_1d_pct: '-3.1', market_cap: '6100000000' },
     ];
+    // bootstrap v3: per-strategy live signals (spread over the three strategies for the slicer)
+    const SIDS = ['envelope_200dma', 'week52_high_low', 'rally_20_percent'];
+    STOCKS.forEach((s, i) => { s.signals = s.best_status ? { [SIDS[i % 3]]: s.best_status } : {}; });
     const BOOT = {
       snapshot_date: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
       pools: [
@@ -132,7 +140,8 @@
       },
       storage: {
         local: {
-          get: (keys, cb) => { const out = {}; [].concat(keys).forEach((k) => { if (k in settingsStore) out[k] = settingsStore[k]; }); cb(out); },
+          get: (keys, cb) => { const out = {}; (keys == null ? Object.keys(settingsStore) : [].concat(keys)).forEach((k) => { if (k in settingsStore) out[k] = settingsStore[k]; }); cb(out); },
+          remove: (keys, cb) => { [].concat(keys).forEach((k) => { delete settingsStore[k]; }); cb && cb(); },
           set: (obj, cb) => {
             const changes = {};
             Object.keys(obj).forEach((k) => { changes[k] = { oldValue: settingsStore[k], newValue: obj[k] }; settingsStore[k] = obj[k]; });
@@ -144,6 +153,40 @@
       },
     };
 
+    // ---- fake chart API: the slice of TradingViewApi that tv_bridge.js uses -----------------
+    // Like the real chart it keeps EVERY symbol's drawings in one layout (that is what the cap counts).
+    const fakeChart = (() => {
+      let symbol = 'NSE:INFY', nextShape = 1, shapes = [], subs = [];
+      const paint = () => {
+        document.getElementById('fake-drawings').textContent = 'chart ' + symbol + ' · ' + shapes.length + ' drawing(s) in the layout\n' +
+          shapes.map((s) => (s.symbol === symbol ? '● ' : '○ ') + s.symbol + ' ' + s.name + ' @ ' + s.points.map((p) => p.price).join(' → ')).join('\n');
+      };
+      const make = (points, opts) => { const id = 'sh' + (nextShape++); shapes.push({ id, name: opts.shape, symbol, points: points.map((p) => ({ time: p.time, price: p.price })), props: Object.assign({}, opts.overrides, { symbol }) }); paint(); return Promise.resolve(id); };
+      const chart = {
+        symbolExt: () => ({ symbol: symbol.split(':')[1], exchange: symbol.split(':')[0], pro_name: symbol, full_name: symbol.replace(':', '_DLY:') }),
+        symbol: () => symbol,
+        // like the real chart: once another symbol is shown, a symbol’s drawings are no longer listed (but still in the layout)
+        getAllShapes: () => shapes.filter((s) => s.symbol === symbol).map((s) => ({ id: s.id, name: s.name })),
+        getShapeById: (id) => { const s = shapes.find((x) => x.id === id); if (!s) throw new Error('There is no such shape'); return { getPoints: () => s.points, getProperties: () => s.props, setProperties: (p) => Object.assign(s.props, p, { symbol: s.symbol }) }; },
+        createShape: (point, opts) => make([point], opts),
+        createMultipointShape: (points, opts) => make(points, opts),
+        removeEntity: (id) => { shapes = shapes.filter((s) => s.id !== id); paint(); },
+        onSymbolChanged: () => ({ subscribe: (_, cb) => subs.push(cb) }),
+        dataReady: (cb) => { setTimeout(cb, 30); return false; },
+      };
+      window.TradingViewApi = { activeChart: () => chart };
+      document.addEventListener('DOMContentLoaded', paint);
+      return {
+        setSymbol: (s) => { symbol = s; paint(); subs.forEach((cb) => cb()); },
+        draw: () => { make([{ time: 1790000000, price: 1000 + Math.round(Math.random() * 900) }], { shape: 'horizontal_line', overrides: { linecolor: '#facc15' } }); },
+        erase: () => { const mine = shapes.filter((s) => s.symbol === symbol); if (mine.length) chart.removeEntity(mine[mine.length - 1].id); },
+        shapes: () => shapes, symbol: () => symbol,
+      };
+    })();
+    window.__fakeChart = fakeChart;
+    document.getElementById('fake-draw').addEventListener('click', () => fakeChart.draw());
+    document.getElementById('fake-erase').addEventListener('click', () => fakeChart.erase());
+
     // The real script drives TradingView's symbol search; here a click just relabels the toolbar + title.
     document.getElementById('header-toolbar-symbol-search').addEventListener('click', () => {
       setTimeout(() => {
@@ -152,6 +195,7 @@
           const sym = (input.value || '').split(':').pop();
           document.getElementById('header-toolbar-symbol-search').textContent = sym;
           document.title = sym + ' 1,000.00 ▲ +0.50% — harness';
+          fakeChart.setSymbol(input.value.indexOf(':') > 0 ? input.value : 'NSE:' + sym);
           input.remove();
         }, { once: true });
       }, 20);
@@ -164,6 +208,9 @@
   <script src="../../shared/card.js"></script>
   <script src="../../shared/sizer.js"></script>
   <script src="../../shared/links.js"></script>
+  <script src="../../shared/drawings.js"></script>
+  <script src="../../tv/tv_bridge.js"></script>
+  <script src="../../tv/tv_drawings.js"></script>
   <script src="../../tv/tv_content.js"></script>
 </body>
 </html>

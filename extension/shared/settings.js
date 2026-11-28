@@ -34,6 +34,9 @@
     tvLivePrices: true,              // live Last / Chg% in rows from TradingView's scanner (display only)
     tvLiveIntervalSec: 15,           // 15 | 30 | 60
     tvHoverCard: true,               // hover a row -> Plutus checks card
+    tvDock: true,                    // panel docked to the right edge; the chart makes room
+    tvDrawings: true,                // per-symbol chart drawings kept in this browser
+    tvDrawingsAuto: true,            // save as you draw + swap on symbol change (false = manual Save / Restore)
     tvRules: {},                     // on-demand TradingView-fundamentals thresholds per region: {IN:{pe_max,…}, US:{…}}
 
     // US research sites (stockanalysis.com, roic.ai, vcpscanner.com, stockresearch.app)

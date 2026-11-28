@@ -231,6 +231,44 @@
     });
   }
 
+  // ---- strategy slicer: which Plutus technical strategy has a live signal ------
+  // ids are the scan engine's strategy ids; `signals` comes from the bootstrap (v3).
+  const STRATEGIES = [
+    { id: 'envelope_200dma', label: 'Envelope', title: 'Envelope: price in the buy zone below the 200 DMA' },
+    { id: 'week52_high_low', label: '52W', title: '52-week high / low strategy' },
+    { id: 'rally_20_percent', label: 'Rally 20', title: '20% rally strategy' },
+  ];
+  /** True when the row has a live signal for the strategy ('All' always passes). */
+  function inStrategy(row, id) {
+    if (!id || id === 'All') return true;
+    const sig = row && row.signals;
+    return !!(sig && sig[id]);
+  }
+  /** {All: n, envelope_200dma: n, …} over the given rows. */
+  function strategyCounts(rows) {
+    const out = { All: (rows || []).length };
+    STRATEGIES.forEach((s) => { out[s.id] = 0; });
+    (rows || []).forEach((r) => { STRATEGIES.forEach((s) => { if (inStrategy(r, s.id)) out[s.id]++; }); });
+    return out;
+  }
+
+  // ---- quote in the tab title: "INFY 1,020.5 ▼ −0.86% Unnamed" ----------------
+  /** {token, price, chgPct|null} from TradingView's tab title, or null when it carries no price. */
+  function parseTitleQuote(title) {
+    const m = /^\s*(\S+)\s+([\d,]+(?:\.\d+)?)(?:\s+([▲▼])?\s*([+\-−–]?\s*[\d,]+(?:\.\d+)?)\s*%)?/.exec(String(title || ''));
+    if (!m) return null;
+    const price = Number(m[2].replace(/,/g, ''));
+    if (!Number.isFinite(price) || price <= 0) return null;
+    let chgPct = null;
+    if (m[4] != null) {
+      const raw = m[4].replace(/\s|,/g, '');
+      const neg = /^[\-−–]/.test(raw) || m[3] === '▼';
+      const v = Number(raw.replace(/^[+\-−–]/, ''));
+      if (Number.isFinite(v)) chgPct = neg ? -v : v;
+    }
+    return { token: m[1].toUpperCase(), price, chgPct };
+  }
+
   root.PlutusPanelLogic = {
     IN, US,
     marketOfEntry, poolMarket, listMarket, listVisibleIn,
@@ -238,5 +276,6 @@
     sectorOf, sectorCounts,
     SORT_KEYS, rankValue, comparator, nextSort,
     TV_DEFAULTS, tvThresholds, TV_RULES, evalTvRules, tvScore, dipRule, TECH_FILTERS, passesAll,
+    STRATEGIES, inStrategy, strategyCounts, parseTitleQuote,
   };
 })(typeof self !== 'undefined' ? self : this);

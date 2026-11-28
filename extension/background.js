@@ -609,10 +609,12 @@ async function injectIntoOpenTabs() {
     const isTv = tab.url.includes('tradingview.com');
     try {
       await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: [isTv ? 'tv/tv.css' : 'screener/screener.css'] });
+      // Keep these lists in step with manifest.json (the chart bridge runs in the page's MAIN world).
+      if (isTv) { try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['tv/tv_bridge.js'] }); } catch (e) { /* drawings stay off in that tab until it is reloaded */ } }
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         files: isTv
-          ? ['shared/symbols.js', 'shared/settings.js', 'shared/ui.js', 'shared/panel_logic.js', 'shared/card.js', 'shared/sizer.js', 'shared/links.js', 'tv/tv_content.js']
+          ? ['shared/symbols.js', 'shared/settings.js', 'shared/ui.js', 'shared/panel_logic.js', 'shared/card.js', 'shared/sizer.js', 'shared/links.js', 'shared/drawings.js', 'tv/tv_drawings.js', 'tv/tv_content.js']
           : ['shared/symbols.js', 'shared/settings.js', 'shared/ui.js', 'shared/card.js', 'shared/sizer.js', 'vendor/chart.min.js', 'screener/screener_content.js'],
       });
     } catch (e) { /* restricted tab or already injected */ }
