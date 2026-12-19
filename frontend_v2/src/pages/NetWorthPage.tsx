@@ -99,8 +99,9 @@ export default function NetWorthPage() {
   }), [assets, liabilities]);
 
   const maps = useMemo(() => buildCategoryMaps(categoriesQ.data?.categories ?? []), [categoriesQ.data]);
-  const monthly = useMemo(() => buildMonthlyStats(expensesQ.data?.expenses ?? [], maps),
-    [expensesQ.data, maps]);
+  // Savings rate / burn use true spend: reimbursable outflows are not consumption.
+  const monthly = useMemo(() => buildMonthlyStats(expensesQ.data?.expenses ?? [], maps,
+    { excludeReimbursable: true }), [expensesQ.data, maps]);
 
   const baseline = useMemo(() => baselineSnapshot(snapshots, currentMonth), [snapshots, currentMonth]);
   const delta = changeSince(totals.netWorth, baseline ? num(baseline.net_worth) : null);

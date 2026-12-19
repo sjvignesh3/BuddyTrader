@@ -32,6 +32,7 @@ export default function QuickAdd({ items, maps, busy, onAdd }: Props) {
   const [intent, setIntent] = useState<Intent | "">("");
   const [payment, setPayment] = useState<string>("UPI");
   const [notes, setNotes] = useState("");
+  const [reimbursable, setReimbursable] = useState(false);
   const [more, setMore] = useState(false);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);            // highlighted suggestion
@@ -90,6 +91,7 @@ export default function QuickAdd({ items, maps, busy, onAdd }: Props) {
   const reset = () => {
     setName(""); setAmount(""); setNotes("");
     setCategoryId(null); setIntent(""); setAmountHint(null);
+    setReimbursable(false);
     setOpen(false);
     nameRef.current?.focus();
   };
@@ -104,6 +106,7 @@ export default function QuickAdd({ items, maps, busy, onAdd }: Props) {
       intent: intent || null,
       payment_method: payment || null,
       notes: notes.trim() || null,
+      reimbursable,
     });
     reset();
   };
@@ -230,6 +233,23 @@ export default function QuickAdd({ items, maps, busy, onAdd }: Props) {
             ]}
             value={intent}
             onChange={setIntent}
+          />
+        </div>
+
+        {/* Reimbursable — an outflow someone pays back (office claim, friend,
+            deposit). Logged for completeness, kept out of true spending. */}
+        <div>
+          <span className="block text-[10px] font-bold uppercase tracking-wider
+                           text-brand-mute mb-1">Reimbursable</span>
+          <Segmented<"no" | "yes">
+            ariaLabel="Reimbursable"
+            options={[
+              { value: "no", label: "No" },
+              { value: "yes", label: "↩ Yes", title: "Someone owes this back — excluded from true spending",
+                activeCls: "bg-violet-700 text-white ring-violet-700" },
+            ]}
+            value={reimbursable ? "yes" : "no"}
+            onChange={(v) => setReimbursable(v === "yes")}
           />
         </div>
 

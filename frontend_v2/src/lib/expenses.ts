@@ -121,16 +121,35 @@ export function buildCategoryMaps(categories: Category[]): CategoryMaps {
   return { byId, roots, childrenOf, rootOf, isExcluded, label, intentOf };
 }
 
+// ---- Spending view ----------------------------------------------------------------
+
+/**
+ * "true"  — reimbursable rows (office claims, money fronted for friends,
+ *           refundable deposits) are kept out of every total: what the month
+ *           really cost you.
+ * "all"   — every outflow counts, reimbursable or not.
+ */
+export type SpendView = "true" | "all";
+
+/** Rows that count as spending under the given view (excluded categories
+ * — investments, transfers — never do). */
+export const countsAsSpend = (
+  e: Pick<Expense, "category_id" | "reimbursable">, maps: CategoryMaps, view: SpendView,
+): boolean => !maps.isExcluded(e.category_id) && !(view === "true" && e.reimbursable);
+
 // ---- Monthly stats --------------------------------------------------------------
 
 export interface MonthStats {
   key: string;
-  total: number;                 // spending only (excluded categories out)
+  total: number;                 // spending only (excluded categories out; reimbursable
+                                 // out too when built with excludeReimbursable)
   txCount: number;
   needs: number;
   wants: number;
   unclassified: number;          // spending with no effective intent
   excludedTotal: number;         // investments / transfers logged this month
+  reimbursableTotal: number;     // reimbursable rows logged this month (always tracked)
+  reimbursablePending: number;   // of those, not yet paid back
   recurringTotal: number;        // spending rows linked to a recurring template
   byRoot: Map<number, number>;   // root category id → spend (0 = uncategorised)
   bySub: Map<number, { total: number; count: number }>; // exact category id
@@ -144,14 +163,18 @@ export interface MonthStats {
 
 const emptyStats = (key: string): MonthStats => ({
   key, total: 0, txCount: 0, needs: 0, wants: 0, unclassified: 0,
-  excludedTotal: 0, recurringTotal: 0,
+  excludedTotal: 0, reimbursableTotal: 0, reimbursablePending: 0, recurringTotal: 0,
   byRoot: new Map(), bySub: new Map(), byDay: new Map(), byName: new Map(),
   weekendTotal: 0, weekendDays: 0, weekdayTotal: 0, weekdayDays: 0,
 });
 
-/** Group all expenses into per-month stats. Returns a map keyed "YYYY-MM". */
+/** Group all expenses into per-month stats. Returns a map keyed "YYYY-MM".
+ * With `excludeReimbursable`, reimbursable rows are counted only in
+ * reimbursableTotal / reimbursablePending and stay out of every spend figure
+ * (totals, needs/wants, category rollups, daily bars, insights, budgets). */
 export function buildMonthlyStats(
   expenses: Expense[], maps: CategoryMaps,
+  opts: { excludeReimbursable?: boolean } = {},
 ): Map<string, MonthStats> {
   const out = new Map<string, MonthStats>();
   for (const e of expenses) {
@@ -162,6 +185,11 @@ export function buildMonthlyStats(
     if (maps.isExcluded(e.category_id)) {
       s.excludedTotal += amt;
       continue;
+    }
+    if (e.reimbursable) {
+      s.reimbursableTotal += amt;
+      if (!e.reimbursed) s.reimbursablePending += amt;
+      if (opts.excludeReimbursable) continue;
     }
     s.total += amt;
     s.txCount += 1;

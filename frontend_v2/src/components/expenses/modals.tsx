@@ -20,6 +20,11 @@ import { CategorySelect } from "./ui";
 const badNum = (s: string): boolean =>
   s.trim() !== "" && !(Number.isFinite(Number(s)) && Number(s) >= 0);
 
+/** Reimbursement state as one picker: not reimbursable / owed / paid back. */
+type ReimbState = "no" | "pending" | "received";
+const reimbStateOf = (e: Pick<Expense, "reimbursable" | "reimbursed"> | null): ReimbState =>
+  !e?.reimbursable ? "no" : e.reimbursed ? "received" : "pending";
+
 // ---- Expense editor ---------------------------------------------------------------
 
 export function ExpenseModal({ initial, maps, busy, onClose, onSave }: {
@@ -37,6 +42,7 @@ export function ExpenseModal({ initial, maps, busy, onClose, onSave }: {
   const [payment, setPayment] = useState(initial?.payment_method ?? "UPI");
   const [merchant, setMerchant] = useState(initial?.merchant ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [reimb, setReimb] = useState<ReimbState>(reimbStateOf(initial));
 
   const valid = name.trim() !== "" && amount.trim() !== "" && !badNum(amount) && !!date;
 
@@ -81,6 +87,23 @@ export function ExpenseModal({ initial, maps, busy, onClose, onSave }: {
           <TextInput value={merchant} placeholder="Optional"
                      onChange={(e) => setMerchant(e.target.value)} />
         </Field>
+        <Field label="Reimbursable" span2>
+          <Segmented<ReimbState>
+            ariaLabel="Reimbursable"
+            options={[
+              { value: "no", label: "No", title: "A real expense" },
+              { value: "pending", label: "↩ Yes — pending",
+                title: "Someone owes this back; not received yet",
+                activeCls: "bg-violet-700 text-white ring-violet-700" },
+              { value: "received", label: "✓ Yes — received",
+                title: "Reimbursed already",
+                activeCls: "bg-emerald-700 text-white ring-emerald-700" },
+            ]}
+            value={reimb} onChange={setReimb} />
+          <span className="block mt-1 text-[11px] text-brand-mute">
+            Reimbursable entries stay in the journal but are kept out of true spending.
+          </span>
+        </Field>
         <Field label="Notes" span2>
           <TextArea value={notes} placeholder="Optional context…"
                     onChange={(e) => setNotes(e.target.value)} />
@@ -95,6 +118,8 @@ export function ExpenseModal({ initial, maps, busy, onClose, onSave }: {
                       payment_method: payment || null,
                       merchant: merchant.trim() || null,
                       notes: notes.trim() || null,
+                      reimbursable: reimb !== "no",
+                      reimbursed: reimb === "received",
                     })}>
           {busy ? "Saving…" : initial ? "Save changes" : "Add expense"}
         </PrimaryBtn>

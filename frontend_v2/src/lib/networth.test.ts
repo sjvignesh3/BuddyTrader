@@ -33,7 +33,8 @@ const trade = (o: Partial<Trade>): Trade => ({
 });
 const stats = (key: string, total: number): MonthStats => ({
   key, total, txCount: total ? 1 : 0, needs: 0, wants: 0, unclassified: 0, excludedTotal: 0,
-  recurringTotal: 0, byRoot: new Map(), bySub: new Map(), byDay: new Map(), byName: new Map(),
+  reimbursableTotal: 0, reimbursablePending: 0, recurringTotal: 0,
+  byRoot: new Map(), bySub: new Map(), byDay: new Map(), byName: new Map(),
   weekendTotal: 0, weekendDays: 0, weekdayTotal: 0, weekdayDays: 0,
 });
 const monthlyOf = (entries: [string, number][]) =>

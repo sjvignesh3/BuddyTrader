@@ -3,8 +3,8 @@
 // category / intent filters and per-row edit · duplicate · delete. Scoped to
 // the selected month by default; "All history" widens the net for searches.
 // -----------------------------------------------------------------------------
-import { useMemo, useState } from "react";
-import type { CategoryMaps } from "../../lib/expenses";
+import { useEffect, useMemo, useState } from "react";
+import type { CategoryMaps, SpendView } from "../../lib/expenses";
 import { monthKey, monthLabel, num, todayIso } from "../../lib/expenses";
 import { fmtMoney } from "../../lib/money";
 import type { Expense, Intent } from "../../lib/expensesApi";
@@ -18,10 +18,17 @@ interface Props {
   /** Root category filter pushed from the Overview drill-down (0 = uncategorised). */
   rootFilter: number | null;
   onRootFilter: (id: number | null) => void;
+  /** Page-level spending view — seeds the reimbursable filter below. */
+  spendView: SpendView;
   onEdit: (e: Expense) => void;
   onDuplicate: (e: Expense) => void;
   onDelete: (e: Expense) => void;
+  /** Flip pending ⇄ received on a reimbursable row. */
+  onToggleReimbursed: (e: Expense) => void;
 }
+
+/** all = every row · true = hide reimbursable · reimbursable = only those. */
+type ReimbFilter = "all" | "true" | "reimbursable";
 
 const dateHeading = (iso: string): string => {
   const today = todayIso();
@@ -36,17 +43,23 @@ const dateHeading = (iso: string): string => {
 };
 
 export default function TransactionsTab({
-  expenses, maps, monthSel, rootFilter, onRootFilter,
-  onEdit, onDuplicate, onDelete,
+  expenses, maps, monthSel, rootFilter, onRootFilter, spendView,
+  onEdit, onDuplicate, onDelete, onToggleReimbursed,
 }: Props) {
   const [q, setQ] = useState("");
   const [intent, setIntent] = useState<Intent | "all">("all");
   const [scope, setScope] = useState<"month" | "all">("month");
+  const [reimb, setReimb] = useState<ReimbFilter>(spendView === "true" ? "true" : "all");
+  // Follow the page-level toggle when it changes; the local "reimbursable only"
+  // view is still reachable from the filter bar.
+  useEffect(() => { setReimb(spendView === "true" ? "true" : "all"); }, [spendView]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return expenses.filter((e) => {
       if (scope === "month" && monthKey(e.expense_date) !== monthSel) return false;
+      if (reimb === "true" && e.reimbursable) return false;
+      if (reimb === "reimbursable" && !e.reimbursable) return false;
       if (rootFilter !== null &&
           (maps.rootOf(e.category_id)?.id ?? 0) !== rootFilter) return false;
       if (intent !== "all" && maps.intentOf(e) !== intent) return false;
@@ -57,7 +70,7 @@ export default function TransactionsTab({
       }
       return true;
     });
-  }, [expenses, maps, monthSel, rootFilter, intent, q, scope]);
+  }, [expenses, maps, monthSel, rootFilter, intent, q, scope, reimb]);
 
   const groups = useMemo(() => {
     const map = new Map<string, Expense[]>();
@@ -69,8 +82,21 @@ export default function TransactionsTab({
     return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
   }, [filtered]);
 
-  const total = filtered.reduce(
-    (s, e) => s + (maps.isExcluded(e.category_id) ? 0 : num(e.amount)), 0);
+  // Split the visible rows: true spend vs reimbursable (and how much of that
+  // is still owed). Excluded categories (transfers/investments) count in neither.
+  const sumRows = (rows: Expense[]) => rows.reduce((acc, e) => {
+    if (maps.isExcluded(e.category_id)) return acc;
+    const amt = num(e.amount);
+    if (e.reimbursable) {
+      acc.reimb += amt;
+      if (!e.reimbursed) acc.pending += amt;
+    } else {
+      acc.spend += amt;
+    }
+    return acc;
+  }, { spend: 0, reimb: 0, pending: 0 });
+  const sums = sumRows(filtered);
+  const anyFilter = q !== "" || rootFilter !== null || intent !== "all" || reimb !== "all";
 
   return (
     <div>
@@ -112,19 +138,45 @@ export default function TransactionsTab({
           ]}
           value={scope} onChange={setScope}
         />
+        <Segmented<ReimbFilter>
+          ariaLabel="Reimbursable filter"
+          options={[
+            { value: "all", label: "All", title: "Every outflow" },
+            { value: "true", label: "True spend", title: "Hide reimbursable entries" },
+            { value: "reimbursable", label: "↩ Reimbursable",
+              title: "Only entries someone owes you back",
+              activeCls: "bg-violet-700 text-white ring-violet-700" },
+          ]}
+          value={reimb} onChange={setReimb}
+        />
         <span className="ml-auto text-[12px] text-brand-mute tabular-nums">
-          {filtered.length} entr{filtered.length === 1 ? "y" : "ies"} ·
-          spend <b className="text-brand-text">₹{fmtMoney(total, 0)}</b>
+          {filtered.length} entr{filtered.length === 1 ? "y" : "ies"}
+          {reimb === "reimbursable" ? (
+            <> · reimbursable <b className="text-brand-text">₹{fmtMoney(sums.reimb, 0)}</b>
+              {" "}· pending <b className={sums.pending > 0 ? "text-violet-800" : "text-brand-text"}>
+                ₹{fmtMoney(sums.pending, 0)}</b></>
+          ) : (
+            <> · spend <b className="text-brand-text">₹{fmtMoney(sums.spend, 0)}</b>
+              {sums.reimb > 0 && (
+                <span title={`₹${fmtMoney(sums.pending, 0)} still pending`}>
+                  {" "}· + ₹{fmtMoney(sums.reimb, 0)} ↩ reimbursable
+                </span>
+              )}</>
+          )}
         </span>
       </div>
 
       {groups.length === 0 ? (
         <EmptyState
-          text={q || rootFilter !== null || intent !== "all"
-            ? "Nothing matches these filters."
+          text={anyFilter
+            ? reimb === "reimbursable" && !q && rootFilter === null && intent === "all"
+              ? `No reimbursable entries in ${scope === "month" ? monthLabel(monthSel) : "your history"}.`
+              : "Nothing matches these filters."
             : `No expenses in ${monthLabel(monthSel)} yet — add one above.`}
-          action={(q || rootFilter !== null) ? (
-            <GhostBtn onClick={() => { setQ(""); onRootFilter(null); setIntent("all"); }}>
+          action={anyFilter ? (
+            <GhostBtn onClick={() => {
+              setQ(""); onRootFilter(null); setIntent("all"); setReimb("all");
+            }}>
               Clear filters
             </GhostBtn>
           ) : undefined}
@@ -132,8 +184,7 @@ export default function TransactionsTab({
       ) : (
         <div className="space-y-3">
           {groups.map(([iso, rows]) => {
-            const dayTotal = rows.reduce(
-              (s, e) => s + (maps.isExcluded(e.category_id) ? 0 : num(e.amount)), 0);
+            const day = sumRows(rows);
             return (
               <section key={iso}
                        className="rounded-2xl bg-brand-panel ring-1 ring-brand-border
@@ -145,7 +196,19 @@ export default function TransactionsTab({
                     {dateHeading(iso)}
                   </span>
                   <span className="text-[12px] font-semibold tabular-nums">
-                    ₹{fmtMoney(dayTotal, 0)}
+                    {reimb === "reimbursable" ? (
+                      <span className="text-violet-800">↩ ₹{fmtMoney(day.reimb, 0)}</span>
+                    ) : (
+                      <>
+                        ₹{fmtMoney(day.spend, 0)}
+                        {day.reimb > 0 && (
+                          <span className="ml-1.5 font-medium text-brand-mute"
+                                title="Reimbursable — not counted in the day total">
+                            + ₹{fmtMoney(day.reimb, 0)} ↩
+                          </span>
+                        )}
+                      </>
+                    )}
                   </span>
                 </header>
                 <ul className="divide-y divide-brand-border/40">
@@ -158,6 +221,20 @@ export default function TransactionsTab({
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="text-[13px] font-medium truncate">{e.name}</span>
                             <IntentDot intent={maps.intentOf(e)} />
+                            {e.reimbursable && (
+                              <button type="button"
+                                      onClick={() => onToggleReimbursed(e)}
+                                      title={e.reimbursed
+                                        ? "Reimbursed — click to mark as pending again"
+                                        : "Reimbursement pending — click once the money is back"}
+                                      className={`inline-flex px-1.5 py-0.5 rounded text-[9px]
+                                                  font-bold uppercase tracking-wide ring-1
+                                                  transition-colors ${e.reimbursed
+                                          ? "bg-emerald-50 text-emerald-800 ring-emerald-200 hover:bg-emerald-100"
+                                          : "bg-violet-50 text-violet-800 ring-violet-200 hover:bg-violet-100"}`}>
+                                {e.reimbursed ? "✓ Reimbursed" : "↩ Pending"}
+                              </button>
+                            )}
                             {e.recurring_id !== null && (
                               <span title="From a recurring template" aria-hidden
                                     className="text-[10px]">🔁</span>
@@ -177,8 +254,10 @@ export default function TransactionsTab({
                           </div>
                         </div>
                         <span className={`text-[13px] font-semibold tabular-nums whitespace-nowrap ${
-                          excluded ? "text-brand-mute line-through decoration-brand-mute/40" : ""}`}
-                              title={excluded ? "Excluded from spending totals" : undefined}>
+                          excluded ? "text-brand-mute line-through decoration-brand-mute/40"
+                            : e.reimbursable ? "text-violet-800" : ""}`}
+                              title={excluded ? "Excluded from spending totals"
+                                : e.reimbursable ? "Reimbursable — kept out of true spending" : undefined}>
                           ₹{fmtMoney(e.amount, num(e.amount) % 1 ? 2 : 0)}
                         </span>
                         <span className="flex items-center opacity-0 group-hover:opacity-100

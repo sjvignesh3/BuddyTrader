@@ -208,6 +208,42 @@ class TestExpenses:
         assert r.status_code == 200
         assert fake.tables["expenses"][0].get("intent") is None
 
+    def test_reimbursable_flags_round_trip(self, client, fake):
+        r = client.post("/api/expenses", json={"name": "Cab to office", "amount": "450",
+                                               "reimbursable": True})
+        assert r.status_code == 200
+        row = fake.tables["expenses"][-1]
+        assert row["reimbursable"] is True and row["reimbursed"] is False
+        # money came back
+        r = client.put(f"/api/expenses/{row['id']}", json={"reimbursed": True})
+        assert r.json()["expense"]["reimbursed"] is True
+        assert r.json()["expense"]["reimbursable"] is True
+        # un-flagging clears the received marker too
+        r = client.put(f"/api/expenses/{row['id']}", json={"reimbursable": False})
+        assert r.json()["expense"]["reimbursable"] is False
+        assert r.json()["expense"]["reimbursed"] is False
+
+    def test_new_expense_defaults_flags_false(self, client, fake):
+        client.post("/api/expenses", json={"name": "Tea", "amount": "15"})
+        row = fake.tables["expenses"][-1]
+        assert row["reimbursable"] is False and row["reimbursed"] is False
+
+    def test_reimbursed_requires_reimbursable(self, client, fake):
+        client.post("/api/expenses", json={"name": "Tea", "amount": "15", "reimbursed": True})
+        row = fake.tables["expenses"][-1]
+        assert row["reimbursable"] is False and row["reimbursed"] is False
+
+    def test_import_coerces_reimbursable_strings(self, client, fake):
+        r = client.post("/api/expenses/import", json={"expenses": [
+            {"name": "Hotel", "amount": "3200", "expense_date": "2026-03-02",
+             "reimbursable": "yes", "reimbursed": "no"},
+            {"name": "Lunch", "amount": "180", "expense_date": "2026-03-02"},
+        ]})
+        assert r.json()["imported"] == 2
+        hotel, lunch = fake.tables["expenses"][-2:]
+        assert hotel["reimbursable"] is True and hotel["reimbursed"] is False
+        assert lunch["reimbursable"] is False and lunch["reimbursed"] is False
+
     def test_list_with_date_range(self, client):
         client.post("/api/expenses", json={"name": "A", "amount": 1,
                                            "expense_date": "2026-08-01"})

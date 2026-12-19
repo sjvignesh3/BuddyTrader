@@ -58,6 +58,10 @@ Or one-by-one:
 025_notebook.sql         -- notebook_items: tasks, targets/limits, watch ideas, notes (Notes page)
 026_markets.sql          -- pools.market (IN | US) + the US Mega Cap pool and its 17 stocks
 027_journal_markets.sql  -- journal tables + sizing_plans get `market`; capital_usd; fractional qty for US rows
+028_watchlist_color.sql  -- watchlists.color (extension / web app list colour)
+029_fundamentals_pe_medians.sql -- fundamentals PE medians (3y/5y/10y)
+030_fundamentals_leverage.sql   -- fundamentals operating_profit_ttm / depreciation_ttm / interest_ttm / borrowings
+031_expense_reimbursable.sql    -- expenses.reimbursable / reimbursed (true-spend filter + reimbursement tracking)
 ```
 
 Row-Level Security policies live in `010_rls.sql` and `011_canary_checks.sql`

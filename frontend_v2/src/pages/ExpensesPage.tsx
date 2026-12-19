@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Budget, Expense, ExpenseDraft, Recurring, RecurringDraft, expensesApi,
 } from "../lib/expensesApi";
+import type { SpendView } from "../lib/expenses";
 import {
   addMonths, buildCategoryMaps, buildMonthlyStats, monthLabel, thisMonthKey,
   todayIso,
@@ -24,7 +25,7 @@ import PlanningTab from "../components/expenses/PlanningTab";
 import {
   BudgetModal, CategoryManagerModal, ExpenseModal, RecurringModal,
 } from "../components/expenses/modals";
-import { ConfirmDialog, GhostBtn } from "../components/journal/ui";
+import { ConfirmDialog, GhostBtn, Segmented } from "../components/journal/ui";
 import { OwnerOnly } from "../components/AuthGate";
 
 type TabKey = "overview" | "transactions" | "planning";
@@ -34,6 +35,13 @@ const TABS: { key: TabKey; label: string; icon: string }[] = [
   { key: "transactions", label: "Transactions", icon: "🧾" },
   { key: "planning", label: "Recurring & Budgets", icon: "🔁" },
 ];
+
+/** Spending view sticks across visits; default is true spend (reimbursable out). */
+const SPEND_VIEW_KEY = "plutus.expenses.spendView";
+const initialSpendView = (): SpendView => {
+  try { return localStorage.getItem(SPEND_VIEW_KEY) === "all" ? "all" : "true"; }
+  catch { return "true"; }
+};
 
 /** Restore the tab from the URL hash so a refresh doesn't reset the view. */
 const initialTab = (): TabKey => {
@@ -59,6 +67,11 @@ export default function ExpensesPage() {
   const [monthSel, setMonthSel] = useState(thisMonthKey());
   const [rootFilter, setRootFilter] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [spendView, setSpendViewState] = useState<SpendView>(initialSpendView);
+  const setSpendView = (v: SpendView) => {
+    setSpendViewState(v);
+    try { localStorage.setItem(SPEND_VIEW_KEY, v); } catch { /* private mode */ }
+  };
 
   // ---- Data ------------------------------------------------------------------
   const expensesQ = useQuery({ queryKey: eqk.expenses, queryFn: () => expensesApi.expenses() });
@@ -77,7 +90,8 @@ export default function ExpensesPage() {
     () => buildCategoryMaps(categoriesQ.data?.categories ?? []),
     [categoriesQ.data]);
   const monthly = useMemo(
-    () => buildMonthlyStats(expenses, maps), [expenses, maps]);
+    () => buildMonthlyStats(expenses, maps, { excludeReimbursable: spendView === "true" }),
+    [expenses, maps, spendView]);
 
   // ---- Mutations ---------------------------------------------------------------
   const refresh = () => qc.invalidateQueries({ queryKey: ["expenses"] });
@@ -104,6 +118,16 @@ export default function ExpensesPage() {
   const mDelete = useMutation({
     mutationFn: (id: number) => expensesApi.deleteExpense(id),
     onSuccess: refresh,
+    onError: onErr,
+  });
+  const mToggleReimbursed = useMutation({
+    mutationFn: (e: Expense) => expensesApi.updateExpense(e.id, { reimbursed: !e.reimbursed }),
+    onSuccess: (r) => {
+      refresh();
+      flash(r.expense.reimbursed
+        ? `${r.expense.name} marked reimbursed ✓`
+        : `${r.expense.name} back to pending reimbursement`);
+    },
     onError: onErr,
   });
   const mImport = useMutation({
@@ -212,7 +236,18 @@ export default function ExpensesPage() {
             Capture in seconds — Plutus does the organising and the noticing.
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Segmented<SpendView>
+            ariaLabel="Spending view"
+            options={[
+              { value: "true", label: "True spend",
+                title: "Reimbursable entries kept out of every total" },
+              { value: "all", label: "All outflows",
+                title: "Count reimbursable entries too" },
+            ]}
+            value={spendView} onChange={setSpendView}
+          />
+          <span aria-hidden className="w-px h-6 bg-brand-border mx-1 hidden sm:block" />
           <GhostBtn onClick={() => setMonthSel(addMonths(monthSel, -1))} title="Previous month">
             ‹
           </GhostBtn>
@@ -292,7 +327,7 @@ export default function ExpensesPage() {
         <OverviewTab
           monthly={monthly} maps={maps} monthSel={monthSel}
           onSelectMonth={setMonthSel}
-          budgets={budgets} recurring={recurring}
+          budgets={budgets} recurring={recurring} spendView={spendView}
           onDrillCategory={(rootId) => { setRootFilter(rootId); setTab("transactions"); }}
         />
       )}
@@ -300,12 +335,15 @@ export default function ExpensesPage() {
         <TransactionsTab
           expenses={expenses} maps={maps} monthSel={monthSel}
           rootFilter={rootFilter} onRootFilter={setRootFilter}
+          spendView={spendView}
           onEdit={(e) => setExpenseModal({ initial: e })}
           onDuplicate={(e) => mAdd.mutate({
             name: e.name, amount: e.amount, expense_date: todayIso(),
             category_id: e.category_id, intent: e.intent,
             payment_method: e.payment_method, merchant: e.merchant,
+            reimbursable: e.reimbursable,          // a new claim starts as pending
           })}
+          onToggleReimbursed={(e) => mToggleReimbursed.mutate(e)}
           onDelete={(e) => askConfirm(`Delete "${e.name}"?`,
             `This removes ${e.name} (₹${fmtMoney(e.amount, 0)} on ${e.expense_date}) permanently.`,
             "Delete", true, () => mDelete.mutate(e.id))}

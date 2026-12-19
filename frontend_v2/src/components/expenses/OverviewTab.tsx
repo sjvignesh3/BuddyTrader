@@ -4,7 +4,7 @@
 // should I pay attention to. All numbers derive from lib/expenses.ts.
 // -----------------------------------------------------------------------------
 import { useMemo } from "react";
-import type { CategoryMaps, MonthStats } from "../../lib/expenses";
+import type { CategoryMaps, MonthStats, SpendView } from "../../lib/expenses";
 import {
   addMonths, buildInsights, elapsedDays, monthLabel, num, statsFor,
   thisMonthKey, todayIso, trailingAverage,
@@ -23,6 +23,8 @@ interface Props {
   onSelectMonth: (key: string) => void;
   budgets: Budget[];
   recurring: Recurring[];
+  /** How `monthly` was built — only affects the labels and the reimbursable note. */
+  spendView: SpendView;
   onDrillCategory: (rootId: number) => void;
 }
 
@@ -33,7 +35,7 @@ const TONE_CLS = {
 } as const;
 
 export default function OverviewTab({
-  monthly, maps, monthSel, onSelectMonth, budgets, recurring, onDrillCategory,
+  monthly, maps, monthSel, onSelectMonth, budgets, recurring, spendView, onDrillCategory,
 }: Props) {
   const cur = statsFor(monthly, monthSel);
   const prev = statsFor(monthly, addMonths(monthSel, -1));
@@ -109,7 +111,7 @@ export default function OverviewTab({
 
   const nwTotal = cur.needs + cur.wants + cur.unclassified;
 
-  if (cur.txCount === 0 && cur.excludedTotal === 0) {
+  if (cur.txCount === 0 && cur.excludedTotal === 0 && cur.reimbursableTotal === 0) {
     return (
       <div>
         <MonthTrendCard trend={trend} monthSel={monthSel} onSelectMonth={onSelectMonth} />
@@ -129,7 +131,7 @@ export default function OverviewTab({
     <div className="space-y-4">
       {/* ---- Top: how much, and is that normal ---- */}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-        <StatCard big label={`${monthLabel(monthSel)} spending`}
+        <StatCard big label={`${monthLabel(monthSel)} ${spendView === "true" ? "true spending" : "outflow"}`}
                   value={`₹${fmtMoney(cur.total, 0)}`}>
           <div className="flex flex-col gap-0.5">
             <DeltaNote current={cur.total} baseline={prev.total > 0 ? prev.total : null}
@@ -195,8 +197,21 @@ export default function OverviewTab({
               ))}
             </div>
           </div>
-          {cur.excludedTotal > 0 && (
+          {cur.reimbursableTotal > 0 && (
             <p className="mt-3 text-[11px] text-brand-mute">
+              {spendView === "true" ? (
+                <>↩ ₹{fmtMoney(cur.reimbursableTotal, 0)} reimbursable kept out of true spending</>
+              ) : (
+                <>↩ includes ₹{fmtMoney(cur.reimbursableTotal, 0)} reimbursable — switch to
+                  “True spend” to hide it</>
+              )}
+              {cur.reimbursablePending > 0 ? (
+                <> · <b className="text-violet-800">₹{fmtMoney(cur.reimbursablePending, 0)} still pending</b>.</>
+              ) : <> · all received.</>}
+            </p>
+          )}
+          {cur.excludedTotal > 0 && (
+            <p className={`text-[11px] text-brand-mute ${cur.reimbursableTotal > 0 ? "mt-1" : "mt-3"}`}>
               + ₹{fmtMoney(cur.excludedTotal, 0)} in investments & transfers —
               kept out of spending totals.
             </p>

@@ -63,6 +63,10 @@ export interface Expense {
   notes: string | null;
   tags: string[] | null;
   recurring_id: number | null;
+  /** Someone owes this back (office claim, friend, deposit) — not true spending. */
+  reimbursable: boolean;
+  /** The money actually came back (only meaningful when reimbursable). */
+  reimbursed: boolean;
   created_at?: string;
   updated_at?: string;
 }

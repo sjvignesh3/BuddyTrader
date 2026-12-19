@@ -25,6 +25,10 @@ const cleanAmount = (raw: string | undefined): string | null => {
 
 const norm = (s: string): string => s.trim().toLowerCase().replace(/[^a-z]/g, "");
 
+/** "yes" / "y" / "true" / "1" → true (sheet checkboxes export as TRUE/FALSE). */
+const truthy = (raw: string | undefined): boolean =>
+  /^(y|yes|true|t|1)$/i.test((raw ?? "").trim());
+
 export interface ExpenseImportResult {
   rows: ImportRow[];
   skipped: number;
@@ -62,6 +66,8 @@ export function mapExpenseSheet(grid: string[][]): ExpenseImportResult | null {
   const cIntent = idx("intent", "needwant");
   const cPayment = idx("paymentmethod", "payment", "mode");
   const cMerchant = idx("merchant", "vendor");
+  const cReimbursable = idx("reimbursable", "reimburse", "returnable", "claim");
+  const cReimbursed = idx("reimbursed", "received", "paidback");
 
   const rows: ImportRow[] = [];
   let skipped = 0;
@@ -84,6 +90,11 @@ export function mapExpenseSheet(grid: string[][]): ExpenseImportResult | null {
       intent: intentRaw === "need" ? "need" : intentRaw === "want" ? "want" : null,
       payment_method: cPayment !== undefined ? (r[cPayment] ?? "").trim() || null : null,
       merchant: cMerchant !== undefined ? (r[cMerchant] ?? "").trim() || null : null,
+      ...(cReimbursable !== undefined ? {
+        reimbursable: truthy(r[cReimbursable]),
+        reimbursed: truthy(r[cReimbursable]) &&
+          cReimbursed !== undefined && truthy(r[cReimbursed]),
+      } : {}),
     });
   }
   return { rows, skipped };
@@ -95,11 +106,13 @@ export function exportExpenses(
 ): string {
   return toCsv(
     ["Date", "Item", "Amount", "Category", "Intent", "Payment Method",
-      "Merchant", "Notes", "Tags"],
+      "Merchant", "Notes", "Tags", "Reimbursable", "Reimbursed"],
     rows.map((e) => [
       e.expense_date, e.name, e.amount, categoryLabel(e.category_id),
       e.intent, e.payment_method, e.merchant, e.notes,
       e.tags?.join("; ") ?? null,
+      e.reimbursable ? "yes" : "no",
+      e.reimbursable ? (e.reimbursed ? "yes" : "no") : null,
     ]),
   );
 }

@@ -28,6 +28,7 @@ FREQUENCIES = {"weekly", "monthly", "quarterly", "yearly"}
 EXPENSE_FIELDS = {
     "expense_date", "name", "amount", "category_id", "intent",
     "payment_method", "merchant", "notes", "tags", "recurring_id",
+    "reimbursable", "reimbursed",
 }
 CATEGORY_FIELDS = {
     "name", "parent_id", "icon", "default_intent", "exclude_from_spending",
@@ -65,6 +66,29 @@ def _validate_intent(row: Dict[str, Any]) -> None:
     for key in ("intent", "default_intent"):
         if row.get(key) is not None and row[key] not in INTENTS:
             row[key] = None
+
+
+def _validate_flags(row: Dict[str, Any], *, creating: bool = False) -> None:
+    """Normalise the reimbursement pair.
+
+    * Coerce to real booleans (CSV imports send "yes"/"no" strings).
+    * On create, both default to False so a stale client cannot leave them
+      undefined in the insert payload.
+    * Keep the pair consistent: a row that is not reimbursable can never be
+      "reimbursed" (un-flagging an expense also clears the received marker).
+    """
+    truthy = {"true", "1", "yes", "y", "t"}
+    for key in ("reimbursable", "reimbursed"):
+        if key not in row:
+            if creating:
+                row[key] = False
+            continue
+        v = row[key]
+        if isinstance(v, str):
+            v = v.strip().lower() in truthy
+        row[key] = bool(v) if v is not None else False
+    if row.get("reimbursable", True) is False:
+        row["reimbursed"] = False
 
 
 def register_expense_routes(app: Any, cli: Any) -> None:
@@ -159,6 +183,7 @@ def register_expense_routes(app: Any, cli: Any) -> None:
     def create_expense(payload: dict = Body(...)) -> dict:
         row = _clean(payload, EXPENSE_FIELDS)
         _validate_intent(row)
+        _validate_flags(row, creating=True)
         if not row.get("name"):
             raise HTTPException(status_code=400, detail="name is required")
         if row.get("amount") in (None, ""):
@@ -176,6 +201,7 @@ def register_expense_routes(app: Any, cli: Any) -> None:
     def update_expense(expense_id: int, payload: dict = Body(...)) -> dict:
         row = _clean(payload, EXPENSE_FIELDS)
         _validate_intent(row)
+        _validate_flags(row)
         if not row:
             raise HTTPException(status_code=400, detail="no editable fields in payload")
         rows = _rows(client().table("expenses")
@@ -210,6 +236,7 @@ def register_expense_routes(app: Any, cli: Any) -> None:
             cat_name = str((r or {}).get("category") or "").strip()
             row = _clean(r, EXPENSE_FIELDS)
             _validate_intent(row)
+            _validate_flags(row, creating=True)
             if not row.get("name") or row.get("amount") in (None, "") \
                     or not row.get("expense_date"):
                 continue
@@ -362,6 +389,7 @@ def register_expense_routes(app: Any, cli: Any) -> None:
         }
         row.update(_clean(payload, EXPENSE_FIELDS))
         _validate_intent(row)
+        _validate_flags(row, creating=True)
         row["recurring_id"] = rec_id
         if not row.get("expense_date"):
             from datetime import date
