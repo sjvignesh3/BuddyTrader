@@ -136,6 +136,16 @@ function JournalView({ market, switcher }: { market: Market; switcher: React.Rea
     return [...s].sort();
   }, [opportunities, openTrades]);
 
+  // Closed trades saved with cap "Auto" take their bucket from the latest
+  // snapshot, so the cap-wise returns don't lump them under "Unknown". Only
+  // symbols not already fetched above; US trades always use the US rule cap.
+  const capOnlySymbols = useMemo(() => {
+    const have = new Set(symbols);
+    const s = new Set<string>();
+    closedTrades.forEach((t) => { if (!t.cap_bucket && !have.has(t.symbol)) s.add(t.symbol); });
+    return [...s].sort();
+  }, [closedTrades, symbols]);
+
   // The DB stores yfinance symbols ("TCS.NS"); the journal uses plain NSE
   // symbols ("TCS"). Query both spellings and normalise the map keys.
   // US tickers ARE the stored symbol, so they are asked for as-is.
@@ -146,6 +156,13 @@ function JournalView({ market, switcher }: { market: Market; switcher: React.Rea
     enabled: symbols.length > 0,
     staleTime: 60_000,
   });
+  const capSnapsQ = useQuery({
+    queryKey: jkey(market, "cap-snapshots", capOnlySymbols.join(",")),
+    queryFn: () => api.latestSnapshotsForSymbols(
+      capOnlySymbols.flatMap((s) => (s.includes(".") ? [s] : [s, `${s}.NS`]))),
+    enabled: !isUs && capOnlySymbols.length > 0,
+    staleTime: 10 * 60_000,
+  });
 
   const ctx: JournalCtx = useMemo(() => {
     let snaps: Map<string, Snapshot>;
@@ -155,7 +172,8 @@ function JournalView({ market, switcher }: { market: Market; switcher: React.Rea
     } else {
       // Indian rows only: the plain spelling asked for above must never
       // resolve to a US ticker of the same name.
-      snaps = journalSnaps(snapsQ.data?.snapshots ?? [], "IN");
+      snaps = journalSnaps([...(capSnapsQ.data?.snapshots ?? []),
+                            ...(snapsQ.data?.snapshots ?? [])], "IN");
     }
     const settings = settingsQ.data?.settings;
     return {
@@ -164,7 +182,7 @@ function JournalView({ market, switcher }: { market: Market; switcher: React.Rea
       openInvested: buildOpenInvested(openTrades),
       market,
     };
-  }, [settingsQ.data, snapsQ.data, openTrades, isUs, market]);
+  }, [settingsQ.data, snapsQ.data, capSnapsQ.data, openTrades, isUs, market]);
 
   const missingData = symbols.filter((s) => !ctx.snaps.has(s));
 
@@ -478,7 +496,7 @@ function JournalView({ market, switcher }: { market: Market; switcher: React.Rea
       )}
       {tab === "closed" && (
         <ClosedTradesTab
-          rows={closedTrades}
+          rows={closedTrades} ctx={ctx}
           onEdit={(t) => setTradeModal({ initial: t, closed: true })}
           onDelete={(t) => askConfirm(`Delete ${t.symbol}?`,
             `This removes the closed trade ${t.symbol} (${fmtQty(t.qty)} qty) permanently.`,

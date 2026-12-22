@@ -3,8 +3,8 @@ import type { Snapshot } from "./api";
 import type { Trade } from "./journalApi";
 import type { JournalCtx } from "./journal";
 import {
-  ABCD_DROP_PCT, abcdLegDraft, buildAbcdSignals, buildOpenInvested, deriveAbcd, legLabel,
-  stockPath,
+  ABCD_DROP_PCT, abcdLegDraft, buildAbcdSignals, buildCapReturns, buildOpenInvested,
+  closedTradeCap, deriveAbcd, legLabel, stockPath,
 } from "./journal";
 
 const trade = (over: Partial<Trade>): Trade => ({
@@ -234,6 +234,102 @@ describe("abcdLegDraft", () => {
     const d = abcdLegDraft(deriveAbcd([a], ctx)!);
     expect(d.cap_bucket).toBeNull();
     expect(d.target_price).toBe("100");
+  });
+});
+
+describe("buildCapReturns", () => {
+  // Capital 10L. Large: two winners + one loser; Small: one loser, one unpriced.
+  const items = [
+    { cap: "Large" as const, invested: 40_000, value: 50_000, days: 100 },  // +25%
+    { cap: "Large" as const, invested: 20_000, value: 22_000, days: 50 },   // +10%
+    { cap: "Large" as const, invested: 40_000, value: 30_000, days: 200 },  // −25%
+    { cap: "Small" as const, invested: 10_000, value: 8_000 },              // −20%
+    { cap: "Small" as const, invested: 10_000, value: null },               // no price
+    { cap: null, invested: 5_000, value: 5_000 },                           // breakeven
+  ];
+  const { rows, total } = buildCapReturns(items, CAPITAL);
+
+  it("orders buckets Large → Micro → Unknown and skips empty ones", () => {
+    expect(rows.map((r) => r.cap)).toEqual(["Large", "Small", "Unknown"]);
+  });
+
+  it("sets allocation against capital, share of invested and average size vs limit", () => {
+    const large = rows[0]!;
+    expect(large.count).toBe(3);
+    expect(large.invested).toBe(100_000);
+    expect(large.allocPct).toBeCloseTo(10);            // 1L of 10L
+    expect(large.sharePct).toBeCloseTo(80);            // 1L of 1.25L invested
+    expect(large.avgAllocPct).toBeCloseTo(10 / 3);
+    expect(large.limitPct).toBe(5);
+    expect(rows[2]!.limitPct).toBeNull();
+  });
+
+  it("derives return and success / failure rate per bucket", () => {
+    const large = rows[0]!;
+    expect(large.pnl).toBe(2_000);
+    expect(large.returnPct).toBeCloseTo(2);
+    expect([large.wins, large.losses, large.judged]).toEqual([2, 1, 3]);
+    expect(large.successPct).toBeCloseTo(200 / 3);
+    expect(large.failurePct).toBeCloseTo(100 / 3);
+    expect(large.avgDays).toBeCloseTo(350 / 3);
+    // mean of each trade's own annualized %: 91.25, 73, −45.625
+    expect(large.avgAnnualPct).toBeCloseTo((91.25 + 73 - 45.625) / 3);
+  });
+
+  it("carries an unpriced position at cost and keeps it out of the rates", () => {
+    const small = rows[1]!;
+    expect(small.count).toBe(2);
+    expect(small.invested).toBe(20_000);
+    expect(small.judged).toBe(1);
+    expect(small.value).toBe(18_000);                  // 8,000 + 10,000 at cost
+    expect(small.pnl).toBe(-2_000);
+    expect(small.returnPct).toBeCloseTo(-10);          // on all ₹20,000 invested
+    expect(small.successPct).toBe(0);
+    expect(small.failurePct).toBe(100);
+    expect(small.avgDays).toBeNull();
+  });
+
+  it("counts a breakeven as neither success nor failure", () => {
+    const unknown = rows[2]!;
+    expect([unknown.wins, unknown.losses, unknown.judged]).toEqual([0, 0, 1]);
+    expect(unknown.successPct).toBe(0);
+    expect(unknown.failurePct).toBe(0);
+  });
+
+  it("totals every input", () => {
+    expect(total.cap).toBe("Total");
+    expect(total.count).toBe(6);
+    expect(total.invested).toBe(125_000);
+    expect(total.sharePct).toBeCloseTo(100);
+    expect(total.pnl).toBe(0);
+    expect([total.wins, total.losses, total.judged]).toEqual([2, 2, 5]);
+    expect(total.successPct).toBeCloseTo(40);
+  });
+
+  it("returns null rates with nothing priced, and null allocation without capital", () => {
+    const r = buildCapReturns([{ cap: "Mid", invested: 1_000, value: null }], 0).rows[0]!;
+    expect(r.successPct).toBeNull();
+    expect(r.value).toBeNull();
+    expect(r.pnl).toBeNull();
+    expect(r.returnPct).toBeNull();
+    expect(r.allocPct).toBeNull();
+    expect(buildCapReturns([], CAPITAL).rows).toEqual([]);
+  });
+});
+
+describe("closedTradeCap", () => {
+  const closed = trade({ status: "CLOSED", sell_price: "120", sell_date: "2026-09-01" });
+
+  it("uses the row's own cap, else the snapshot's, else null", () => {
+    const ctx = ctxOf(CAPITAL, [], [snap("TCS", "100", { cap_bucket: "Mid Cap" } as Partial<Snapshot>)]);
+    expect(closedTradeCap({ ...closed, cap_bucket: "Small" }, ctx)).toBe("Small");
+    expect(closedTradeCap(closed, ctx)).toBe("Mid");
+    expect(closedTradeCap({ ...closed, symbol: "INFY" }, ctx)).toBeNull();
+  });
+
+  it("puts every US trade under the US rule cap", () => {
+    const ctx: JournalCtx = { ...ctxOf(CAPITAL, []), market: "US" };
+    expect(closedTradeCap({ ...closed, symbol: "NVDA" }, ctx)).toBe("Large");
   });
 });
 

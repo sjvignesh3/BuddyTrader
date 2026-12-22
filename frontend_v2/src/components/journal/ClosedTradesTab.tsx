@@ -1,26 +1,31 @@
 // -----------------------------------------------------------------------------
-// Closed trades tab — booked history with realized P&L and annualized return.
+// Closed trades tab — booked history with realized P&L and annualized return,
+// plus cap-wise returns and success / failure rate.
 // -----------------------------------------------------------------------------
 import { useMemo, useState } from "react";
-import type { Trade } from "../../lib/journalApi";
-import { deriveClosedTrade, num, type ClosedDerived } from "../../lib/journal";
+import type { CapBucket, Trade } from "../../lib/journalApi";
+import {
+  buildCapReturns, closedTradeCap, deriveClosedTrade, num, type ClosedDerived, type JournalCtx,
+} from "../../lib/journal";
 import { fmtDate } from "../../lib/money";
 import { fmtQty, useMoney } from "../../lib/moneyContext";
+import CapReturnsTable from "./CapReturnsTable";
 import FilterBar, { CapFilter, FilterChip } from "./FilterBar";
 import {
-  EmptyState, GhostBtn, Pnl, ROW_LINK_CLS, RowActions, RowBtn, StockLink, TableShell, Td, Th,
+  CapChip, EmptyState, GhostBtn, Pnl, ROW_LINK_CLS, RowActions, RowBtn, StockLink, TableShell, Td, Th,
   useOpenStock, useSort,
 } from "./ui";
 
 type ResultFilter = "All" | "Wins" | "Losses";
 
-type Item = { t: Trade; d: ClosedDerived };
+type Item = { t: Trade; d: ClosedDerived; cap: CapBucket | null };
 
 const ACCESSORS: Record<string, (x: Item) => unknown> = {
   status: (x) => x.t.close_label,
   type: (x) => x.t.order_type,
   date: (x) => x.t.buy_date,
   symbol: (x) => x.t.symbol,
+  cap: (x) => x.cap,
   buy: (x) => num(x.t.buy_price),
   qty: (x) => x.t.qty,
   strategy: (x) => x.t.strategy,
@@ -35,8 +40,9 @@ const ACCESSORS: Record<string, (x: Item) => unknown> = {
   annual: (x) => x.d.annualPct,
 };
 
-export default function ClosedTradesTab({ rows, onEdit, onDelete }: {
+export default function ClosedTradesTab({ rows, ctx, onEdit, onDelete }: {
   rows: Trade[];
+  ctx: JournalCtx;
   onEdit: (t: Trade) => void;
   onDelete: (t: Trade) => void;
 }) {
@@ -47,20 +53,32 @@ export default function ClosedTradesTab({ rows, onEdit, onDelete }: {
   const [cap, setCap] = useState<CapFilter>("All");
   const [result, setResult] = useState<ResultFilter>("All");
 
-  const derived = useMemo(
-    () => rows.map((t) => ({ t, d: deriveClosedTrade(t) })), [rows]);
+  const derived = useMemo<Item[]>(
+    () => rows.map((t) => ({ t, d: deriveClosedTrade(t), cap: closedTradeCap(t, ctx) })),
+    [rows, ctx]);
 
-  const filtered = useMemo(() => {
+  // Search first: the cap-wise table follows it (narrow to a strategy to see
+  // that strategy per cap) but not the cap / winner chips — a table of only
+  // winners would always read 100% success.
+  const searched = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return derived.filter(({ t, d }) => {
-      if (cap !== "All" && t.cap_bucket !== cap) return false;
-      if (result === "Wins" && !((d.gain ?? 0) > 0)) return false;
-      if (result === "Losses" && !((d.gain ?? 0) < 0)) return false;
-      if (q && ![t.symbol, t.strategy, t.comments, t.risk_notes, t.close_label]
-        .some((f) => f && f.toLowerCase().includes(q))) return false;
-      return true;
-    });
-  }, [derived, search, cap, result]);
+    if (!q) return derived;
+    return derived.filter(({ t }) =>
+      [t.symbol, t.strategy, t.comments, t.risk_notes, t.close_label]
+        .some((f) => f && f.toLowerCase().includes(q)));
+  }, [derived, search]);
+
+  const filtered = useMemo(() => searched.filter((x) => {
+    if (cap !== "All" && x.cap !== cap) return false;
+    if (result === "Wins" && !((x.d.gain ?? 0) > 0)) return false;
+    if (result === "Losses" && !((x.d.gain ?? 0) < 0)) return false;
+    return true;
+  }), [searched, cap, result]);
+
+  const capReturns = useMemo(() => buildCapReturns(
+    searched.map((x) => ({
+      cap: x.cap, invested: x.d.buyValue, value: x.d.sellValue, days: x.d.days,
+    })), ctx.capital), [searched, ctx.capital]);
 
   if (!rows.length) {
     return <EmptyState text="No closed trades yet — book an open trade to see it here." />;
@@ -99,6 +117,8 @@ export default function ClosedTradesTab({ rows, onEdit, onDelete }: {
         <Stat label="Avg annualized"><Pnl value={avgRoi} suffix="%" digits={1} /></Stat>
         <Stat label="Trades"><span className="tabular-nums">{filtered.length}</span></Stat>
       </div>
+      <CapReturnsTable mode="closed" rows={capReturns.rows} total={capReturns.total}
+                       cap={cap} onCap={setCap} />
       {!filtered.length ? (
         <EmptyState text="No closed trades match the filters."
                     action={<GhostBtn onClick={clearFilters}>Clear filters</GhostBtn>} />
@@ -110,6 +130,7 @@ export default function ClosedTradesTab({ rows, onEdit, onDelete }: {
             <Th sortKey="type" sort={sort} onSort={toggle}>Type</Th>
             <Th sortKey="date" sort={sort} onSort={toggle}>Buy date</Th>
             <Th sortKey="symbol" sort={sort} onSort={toggle}>Stock</Th>
+            <Th sortKey="cap" sort={sort} onSort={toggle}>Cap</Th>
             <Th right sortKey="buy" sort={sort} onSort={toggle}>Buy {cur}</Th>
             <Th right sortKey="qty" sort={sort} onSort={toggle}>Qty</Th>
             <Th sortKey="strategy" sort={sort} onSort={toggle}>Strategy</Th>
@@ -126,7 +147,7 @@ export default function ClosedTradesTab({ rows, onEdit, onDelete }: {
           </tr>
         </thead>
         <tbody>
-          {apply(filtered).map(({ t, d }) => (
+          {apply(filtered).map(({ t, d, cap: tCap }) => (
             <tr key={t.id} onClick={() => openStock(t.symbol)}
                 className={`border-t border-brand-border/60 hover:bg-brand-soft/60 ${ROW_LINK_CLS}`}>
               <Td>
@@ -138,6 +159,7 @@ export default function ClosedTradesTab({ rows, onEdit, onDelete }: {
               <Td className="text-brand-mute">{t.order_type ?? "—"}</Td>
               <Td>{fmtDate(t.buy_date)}</Td>
               <Td className="font-semibold"><StockLink symbol={t.symbol} /></Td>
+              <Td><CapChip cap={tCap} /></Td>
               <Td right>{fmtMoney(t.buy_price)}</Td>
               <Td right>{fmtQty(t.qty)}</Td>
               <Td>{t.strategy ?? "—"}</Td>

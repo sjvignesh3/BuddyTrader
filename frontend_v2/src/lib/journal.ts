@@ -322,17 +322,8 @@ export interface HoldingRow {
   lots: number;
 }
 
-export interface CapSummaryRow {
-  cap: CapBucket | "Unknown";
-  stocks: number;
-  invested: number;
-  pctOfCapital: number | null;
-  limitPct: number | null; // per-stock limit, shown for reference
-}
-
 export function buildPortfolio(openTrades: Trade[], ctx: JournalCtx): {
   holdings: HoldingRow[];
-  capSummary: CapSummaryRow[];
   totals: { invested: number; currentValue: number; pnl: number;
             deployedPct: number | null };
 } {
@@ -361,32 +352,10 @@ export function buildPortfolio(openTrades: Trade[], ctx: JournalCtx): {
   }
   holdings.sort((a, b) => (b.invested - a.invested));
 
-  const capAgg = new Map<string, { stocks: number; invested: number }>();
-  for (const h of holdings) {
-    const key = h.cap ?? "Unknown";
-    const slot = capAgg.get(key) ?? { stocks: 0, invested: 0 };
-    slot.stocks += 1;
-    slot.invested += h.invested;
-    capAgg.set(key, slot);
-  }
-  const capSummary: CapSummaryRow[] = [...CAP_ORDER, "Unknown" as const]
-    .filter((c) => capAgg.has(c))
-    .map((c) => {
-      const s = capAgg.get(c)!;
-      return {
-        cap: c as CapSummaryRow["cap"],
-        stocks: s.stocks,
-        invested: s.invested,
-        pctOfCapital: ctx.capital ? (s.invested / ctx.capital) * 100 : null,
-        limitPct: c === "Unknown" ? null : CAP_LIMITS[c as CapBucket],
-      };
-    });
-
   const invested = holdings.reduce((s, h) => s + h.invested, 0);
   const currentValue = holdings.reduce((s, h) => s + (h.currentValue ?? h.invested), 0);
   return {
     holdings,
-    capSummary,
     totals: {
       invested,
       currentValue,
@@ -394,6 +363,119 @@ export function buildPortfolio(openTrades: Trade[], ctx: JournalCtx): {
       deployedPct: ctx.capital ? (invested / ctx.capital) * 100 : null,
     },
   };
+}
+
+// ---- Cap-wise returns ---------------------------------------------------------------
+//
+// Return and success / failure rate per cap bucket, next to the allocation
+// that bucket was given — answers "is the money going where it works?".
+// One input = one judged position: a holding (Portfolio, unrealized) or a
+// booked trade (Closed, realized).
+
+export type CapKey = CapBucket | "Unknown";
+
+export interface CapReturnInput {
+  cap: CapBucket | null;
+  /** Buy value. */
+  invested: number;
+  /** Current value (open) or sell value (closed). null = no price: the
+   *  position is carried at cost (as the portfolio totals do) and can't be
+   *  judged a win or a loss. */
+  value: number | null;
+  /** Holding period — closed trades only. */
+  days?: number | null;
+}
+
+export interface CapReturnRow {
+  cap: CapKey | "Total";
+  /** Positions in the bucket (holdings or trades). */
+  count: number;
+  invested: number;
+  /** invested / capital. */
+  allocPct: number | null;
+  /** invested / everything invested in this view. */
+  sharePct: number | null;
+  /** Average position size as % of capital — compare with limitPct. */
+  avgAllocPct: number | null;
+  /** Per-stock limit of the bucket (null for Unknown / Total). */
+  limitPct: number | null;
+  /** Value of the bucket, unpriced positions at cost. null = nothing priced. */
+  value: number | null;
+  pnl: number | null;
+  /** pnl / invested. */
+  returnPct: number | null;
+  wins: number;
+  losses: number;
+  /** Priced positions — the denominator of both rates. */
+  judged: number;
+  successPct: number | null;
+  failurePct: number | null;
+  avgDays: number | null;
+  /** Mean of each position's own annualized return (needs days). */
+  avgAnnualPct: number | null;
+}
+
+function capReturnRow(cap: CapReturnRow["cap"], items: CapReturnInput[],
+                      capital: number, totalInvested: number): CapReturnRow {
+  let invested = 0; let value = 0;
+  let wins = 0; let losses = 0; let judged = 0;
+  let daysSum = 0; let daysN = 0; let annualSum = 0; let annualN = 0;
+  for (const it of items) {
+    invested += it.invested;
+    if (it.days !== null && it.days !== undefined) { daysSum += it.days; daysN += 1; }
+    if (it.value === null) { value += it.invested; continue; }
+    judged += 1;
+    value += it.value;
+    const gain = it.value - it.invested;
+    if (gain > 0) wins += 1;
+    else if (gain < 0) losses += 1;
+    if (it.days && it.invested) {
+      annualSum += ((gain / it.invested) * 100 / it.days) * 365;
+      annualN += 1;
+    }
+  }
+  const pnl = judged ? value - invested : null;
+  return {
+    cap,
+    count: items.length,
+    invested,
+    allocPct: capital ? (invested / capital) * 100 : null,
+    sharePct: totalInvested ? (invested / totalInvested) * 100 : null,
+    avgAllocPct: capital && items.length ? (invested / items.length / capital) * 100 : null,
+    limitPct: cap === "Unknown" || cap === "Total" ? null : CAP_LIMITS[cap],
+    value: judged ? value : null,
+    pnl,
+    returnPct: pnl !== null && invested ? (pnl / invested) * 100 : null,
+    wins, losses, judged,
+    successPct: judged ? (wins / judged) * 100 : null,
+    failurePct: judged ? (losses / judged) * 100 : null,
+    avgDays: daysN ? daysSum / daysN : null,
+    avgAnnualPct: annualN ? annualSum / annualN : null,
+  };
+}
+
+/** Per-bucket rows (Large → Micro, then Unknown; empty buckets omitted) plus
+ *  a Total row over every input. */
+export function buildCapReturns(items: CapReturnInput[], capital: number): {
+  rows: CapReturnRow[]; total: CapReturnRow;
+} {
+  const totalInvested = items.reduce((s, it) => s + it.invested, 0);
+  const groups = new Map<CapKey, CapReturnInput[]>();
+  for (const it of items) {
+    const key: CapKey = it.cap ?? "Unknown";
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(it);
+  }
+  const rows = ([...CAP_ORDER, "Unknown"] as CapKey[])
+    .filter((c) => groups.has(c))
+    .map((c) => capReturnRow(c, groups.get(c)!, capital, totalInvested));
+  return { rows, total: capReturnRow("Total", items, capital, totalInvested) };
+}
+
+/** Cap bucket of a closed trade: the row's own value, else the snapshot's.
+ *  US trades always fall under the US rule cap (see US_RULE_CAP). */
+export function closedTradeCap(t: Trade, ctx: JournalCtx): CapBucket | null {
+  return effectiveCap(t.cap_bucket, ctx.snaps.get(t.symbol))
+    ?? (ctx.market === "US" ? US_RULE_CAP : null);
 }
 
 // ---- ABCD averaging ---------------------------------------------------------------

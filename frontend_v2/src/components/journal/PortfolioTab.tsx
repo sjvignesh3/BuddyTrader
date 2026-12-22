@@ -1,12 +1,13 @@
 // -----------------------------------------------------------------------------
-// Portfolio tab — capital, deployment, cap-bucket mix vs limits, holdings.
+// Portfolio tab — capital, deployment, cap-wise returns vs allocation, holdings.
 // -----------------------------------------------------------------------------
 import { useMemo, useState } from "react";
 import type { Trade } from "../../lib/journalApi";
 import type { HoldingRow, JournalCtx } from "../../lib/journal";
-import { buildPortfolio, deriveClosedTrade, CAP_LIMITS } from "../../lib/journal";
+import { buildCapReturns, buildPortfolio, deriveClosedTrade, CAP_LIMITS } from "../../lib/journal";
 import { fmtPct } from "../../lib/money";
 import { fmtQty, useMoney } from "../../lib/moneyContext";
+import CapReturnsTable from "./CapReturnsTable";
 import FilterBar, { CapFilter } from "./FilterBar";
 import {
   AllocMarker, CapChip, EmptyState, GhostBtn, Pnl, ROW_LINK_CLS, StockLink, TableShell, Td, Th,
@@ -31,13 +32,17 @@ export default function PortfolioTab({ openTrades, closedTrades, ctx }: {
   ctx: JournalCtx;
 }) {
   const { cur, fmtMoney, fmtWhole } = useMoney();
-  const { holdings, capSummary, totals } = buildPortfolio(openTrades, ctx);
+  const { holdings, totals } = buildPortfolio(openTrades, ctx);
   const { sort, toggle, apply } = useSort<HoldingRow>(ACCESSORS);
   const openStock = useOpenStock();
   const [search, setSearch] = useState("");
   const [cap, setCap] = useState<CapFilter>("All");
   const realized = closedTrades.reduce(
     (s, t) => s + (deriveClosedTrade(t).gain ?? 0), 0);
+  // One judged position per holding: in profit or in loss at CMP.
+  const capReturns = buildCapReturns(
+    holdings.map((h) => ({ cap: h.cap, invested: h.invested, value: h.currentValue })),
+    ctx.capital);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -69,28 +74,9 @@ export default function PortfolioTab({ openTrades, closedTrades, ctx }: {
              sub={`${openTrades.length} open lots`} />
       </div>
 
-      {/* Cap-bucket mix vs per-stock limits */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {capSummary.map((c) => (
-          <div key={c.cap}
-               className="p-3.5 rounded-xl bg-brand-panel ring-1 ring-brand-border shadow-card">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold">{c.cap} cap</span>
-              {c.limitPct !== null && (
-                <span className="text-[10px] text-brand-mute">
-                  per-stock limit {c.limitPct}%
-                </span>
-              )}
-            </div>
-            <div className="mt-1.5 text-lg font-display font-semibold tabular-nums">
-              {cur}{fmtMoney(c.invested, 0)}
-            </div>
-            <div className="text-[11px] text-brand-mute">
-              {c.stocks} stock{c.stocks === 1 ? "" : "s"} · {fmtPct(c.pctOfCapital)} of capital
-            </div>
-          </div>
-        ))}
-      </div>
+      {/* Cap-wise returns vs the allocation each bucket holds */}
+      <CapReturnsTable mode="open" rows={capReturns.rows} total={capReturns.total}
+                       cap={cap} onCap={setCap} />
 
       {/* Holdings */}
       <FilterBar search={search} onSearch={setSearch} cap={cap} onCap={setCap}
