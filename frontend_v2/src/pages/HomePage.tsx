@@ -62,6 +62,13 @@ const TOOLS: Tool[] = [
     accent: "from-slate-700 to-slate-500",
   },
   {
+    icon: "🎓",
+    name: "Learn — CPR & Intraday",
+    desc: "A full course on intraday trading with the Central Pivot Range: lessons, quizzes, real-session scenarios, a candle-by-candle replay trainer and a paper journal.",
+    to: "/learn",
+    accent: "from-indigo-700 to-indigo-400",
+  },
+  {
     icon: "🥇",
     name: "Gold Round-Up",
     desc: "Type the day's gold rate and get the savings-plan payment that rounds up to the most gold. Open to everyone, no sign-in needed.",

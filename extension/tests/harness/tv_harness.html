@@ -157,11 +157,25 @@
     // Like the real chart it keeps EVERY symbol's drawings in one layout (that is what the cap counts).
     const fakeChart = (() => {
       let symbol = 'NSE:INFY', nextShape = 1, shapes = [], subs = [];
+      // Like the real site: the cap counts the chart PLUS what the "server" stores for other symbols,
+      // and the server copy only changes when a save goes through (never while saving is paused).
+      const LIMIT = 30;
+      let stored = new Map(), banned = false, banAt = null;
+      const saveNow = () => { if (banned) return; Array.from(stored.keys()).forEach((id) => { if (stored.get(id).symbol === symbol) stored.delete(id); }); shapes.filter((x) => x.symbol === symbol).forEach((x) => stored.set(x.id, { symbol })); paint(); };
+      const counter = {
+        get _storageDrawings() { return stored; },
+        count: () => shapes.filter((x) => x.symbol === symbol).length + Array.from(stored.values()).filter((v) => v.symbol !== symbol).length,
+      };
+      const saver = {
+        get _lastBanTime() { return banAt; }, _pendingSaveRequestsCounter: 0,
+        flushPendingSavings: () => new Promise((r) => setTimeout(() => { saveNow(); r(); }, 120)),
+        hasPendingSaveRequests: () => false, hasPendingLoadRequests: () => false, _isAutosaveEnabled: () => true,
+      };
       const paint = () => {
-        document.getElementById('fake-drawings').textContent = 'chart ' + symbol + ' · ' + shapes.length + ' drawing(s) in the layout\n' +
+        document.getElementById('fake-drawings').textContent = 'chart ' + symbol + ' · TradingView counts ' + counter.count() + '/' + LIMIT + (banned ? ' · SAVING PAUSED' : '') + ' · ' + shapes.length + ' drawing(s) in the layout\n' +
           shapes.map((s) => (s.symbol === symbol ? '● ' : '○ ') + s.symbol + ' ' + s.name + ' @ ' + s.points.map((p) => p.price).join(' → ')).join('\n');
       };
-      const make = (points, opts) => { const id = 'sh' + (nextShape++); shapes.push({ id, name: opts.shape, symbol, points: points.map((p) => ({ time: p.time, price: p.price })), props: Object.assign({}, opts.overrides, { symbol }) }); paint(); return Promise.resolve(id); };
+      const make = (points, opts) => { if (counter.count() >= LIMIT) return Promise.reject(new Error('Cannot create shape: drawings limit')); const id = 'sh' + (nextShape++); shapes.push({ id, name: opts.shape, symbol, points: points.map((p) => ({ time: p.time, price: p.price })), props: Object.assign({}, opts.overrides, { symbol }) }); paint(); return Promise.resolve(id); };
       const chart = {
         symbolExt: () => ({ symbol: symbol.split(':')[1], exchange: symbol.split(':')[0], pro_name: symbol, full_name: symbol.replace(':', '_DLY:') }),
         symbol: () => symbol,
@@ -173,11 +187,15 @@
         removeEntity: (id) => { shapes = shapes.filter((s) => s.id !== id); paint(); },
         onSymbolChanged: () => ({ subscribe: (_, cb) => subs.push(cb) }),
         dataReady: (cb) => { setTimeout(cb, 30); return false; },
+        _chartWidget: { model: () => ({ model: () => ({ drawingsLimit: () => ({ counter }), lineToolsSynchronizer: () => saver, mainSeries: () => ({ symbolSameAsCurrent: (x) => x === symbol }) }) }) },
       };
+      setInterval(saveNow, 5000);                             // the site's own autosave
       window.TradingViewApi = { activeChart: () => chart };
       document.addEventListener('DOMContentLoaded', paint);
       return {
-        setSymbol: (s) => { symbol = s; paint(); subs.forEach((cb) => cb()); },
+        setSymbol: (s) => { saveNow(); symbol = s; paint(); subs.forEach((cb) => cb()); },
+        ban: (on) => { banned = !!on; banAt = on ? performance.now() : null; paint(); },
+        count: () => counter.count(), stored: () => Array.from(stored.values()).map((v) => v.symbol),
         draw: () => { make([{ time: 1790000000, price: 1000 + Math.round(Math.random() * 900) }], { shape: 'horizontal_line', overrides: { linecolor: '#facc15' } }); },
         erase: () => { const mine = shapes.filter((s) => s.symbol === symbol); if (mine.length) chart.removeEntity(mine[mine.length - 1].id); },
         shapes: () => shapes, symbol: () => symbol,

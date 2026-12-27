@@ -6,7 +6,9 @@
  * It only talks to tv_drawings.js through window.postMessage and only uses
  * the chart's shape API: getAllShapes / getShapeById / createShape /
  * createMultipointShape / removeEntity / onSymbolChanged (verified on the live
- * chart 2026-11-27). No network, no storage.
+ * chart 2026-11-27), plus a guarded read of the chart's drawings counter and
+ * line-tool saver (verified 2026-12-23) so a removal is saved before the
+ * symbol changes. No network of its own, no storage.
  *
  *   in : {source:'plutus-cs', id, op, args}
  *   out: {source:'plutus-bridge', id, ok, result|error}
@@ -71,21 +73,90 @@
     return { symbol: chartSymbol(c), shapes };
   }
 
-  function remove(args) {
+  // ---- TradingView's own bookkeeping (private fields: every read is guarded) ------------
+  // The drawings cap is NOT counted from what is on the chart. TradingView counts the drawings
+  // on the chart PLUS the drawings its server still stores for the layout's other symbols, and
+  // that stored list only shrinks when a removal has actually been saved. Saving is skipped
+  // while autosave is off and for 5 minutes after the server refused a save (too many changes).
+  function internals(c) {
+    try {
+      const model = c._chartWidget.model().model();
+      const sync = typeof model.lineToolsSynchronizer === 'function' ? model.lineToolsSynchronizer() : null;
+      const lim = typeof model.drawingsLimit === 'function' ? model.drawingsLimit() : null;
+      return { model, sync: sync || null, counter: (lim && lim.counter) || null };
+    } catch (e) { return { model: null, sync: null, counter: null }; }
+  }
+  const COOL_MS = 300000;
+  function cooling(sync) {
+    try {
+      if (!sync || sync._lastBanTime == null) return 0;
+      return Math.max(0, Math.round(COOL_MS - (performance.now() - sync._lastBanTime)));
+    } catch (e) { return 0; }
+  }
+  function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+  function within(promise, ms) { return Promise.race([Promise.resolve(promise).then(() => true, () => false), sleep(ms).then(() => false)]); }
+
+  /** Push pending drawing changes (our removals) to TradingView now instead of at its next autosave. */
+  async function settle(c, ms) {
+    const { sync } = internals(c);
+    if (!sync) return { saved: null, cooling: 0 };
+    let saved = null;
+    try {
+      const p = typeof sync.flushPendingSavings === 'function' ? sync.flushPendingSavings() : null;
+      saved = p ? await within(p, ms || 2500) : true;
+      if (saved && typeof sync.hasPendingSaveRequests === 'function') {
+        const until = Date.now() + 1500;
+        while (sync._pendingSaveRequestsCounter > 0 && Date.now() < until) await sleep(60);
+      }
+    } catch (e) { saved = false; }
+    const cool = cooling(sync);
+    return { saved: cool ? false : saved, cooling: cool };
+  }
+
+  /** What TradingView counts against the cap, and which other symbols still hold drawings. */
+  function usage() {
+    const c = chart();
+    if (!c) return { known: false };
+    const { model, sync, counter } = internals(c);
+    if (!counter) return { known: false, cooling: cooling(sync) };
+    const out = { known: true, count: null, others: {}, cooling: cooling(sync), autosave: null };
+    try { out.count = Number(counter.count()); } catch (e) { out.known = false; }
+    try { out.autosave = sync && typeof sync._isAutosaveEnabled === 'function' ? !!sync._isAutosaveEnabled() : null; } catch (e) { /* unknown */ }
+    try {
+      const series = model.mainSeries();
+      counter._storageDrawings.forEach((v) => {
+        const sym = v && v.symbol;
+        if (!sym) return;
+        let same = false;
+        try { same = !!series.symbolSameAsCurrent(sym); } catch (e) { /* treat as another symbol */ }
+        if (!same) out.others[sym] = (out.others[sym] || 0) + 1;
+      });
+    } catch (e) { /* list unavailable: the total is still useful */ }
+    return out;
+  }
+
+  let createGen = 0;   // bumped by remove(): a restore still running must stop, or it re-adds what was just cleared
+
+  async function remove(args) {
     const c = chart();
     if (!c) throw new Error('chart not ready');
+    createGen++;
     let removed = 0;
     ((args && args.ids) || []).forEach((id) => {
       try { c.removeEntity(id, { disableUndo: true }); removed++; } catch (e) { /* already gone */ }
     });
-    return { removed };
+    const res = (args && args.settle === false) ? { saved: null, cooling: 0 } : await settle(c, args && args.ms);
+    return { removed, saved: res.saved, cooling: res.cooling };
   }
 
   async function create(args) {
     const c = chart();
     if (!c) throw new Error('chart not ready');
-    const out = { created: 0, failed: 0, errors: [] };
+    const out = { created: 0, failed: 0, errors: [], stopped: false };
+    const gen = ++createGen, startSymbol = chartSymbol(c);
     for (const sh of (args && args.shapes) || []) {
+      // The stock was left (or cleared) while restoring: anything drawn now would be left behind.
+      if (gen !== createGen || chartSymbol(c) !== startSymbol) { out.stopped = true; break; }
       try {
         const props = sh.props && typeof sh.props === 'object' ? sh.props : {};
         const points = (sh.points || []).map((p) => ({ time: Number(p.time), price: Number(p.price) }));
@@ -112,7 +183,20 @@
       if (!c) { resolve({ ready: false }); return; }
       let done = false;
       const finish = (ready) => { if (!done) { done = true; resolve({ ready, symbol: chartSymbol(c) }); } };
-      try { if (typeof c.dataReady === 'function') c.dataReady(() => finish(true)); else finish(true); } catch (e) { finish(false); }
+      // Bars first, then the symbol's own drawings: TradingView loads those separately, and a
+      // capture taken before they arrive would miss them (and a restore would then double them).
+      const drawingsLoaded = async () => {
+        const until = Date.now() + ms;
+        while (Date.now() < until) {
+          const { sync } = internals(c);
+          let waiting = false;
+          try { waiting = !!(sync && typeof sync.hasPendingLoadRequests === 'function' && sync.hasPendingLoadRequests()); } catch (e) { waiting = false; }
+          if (!waiting) break;
+          await sleep(80);
+        }
+        finish(true);
+      };
+      try { if (typeof c.dataReady === 'function') c.dataReady(() => { drawingsLoaded(); }); else drawingsLoaded(); } catch (e) { finish(false); }
       setTimeout(() => finish(false), ms);
     });
   }
@@ -125,7 +209,7 @@
     return { ready: true, symbol: chartSymbol(c), count };
   }
 
-  const OPS = { capture, remove, create, whenReady, info };
+  const OPS = { capture, remove, create, whenReady, info, usage };
 
   window.addEventListener('message', (ev) => {
     const m = ev.data;

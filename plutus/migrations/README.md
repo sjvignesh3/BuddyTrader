@@ -62,6 +62,7 @@ Or one-by-one:
 029_fundamentals_pe_medians.sql -- fundamentals PE medians (3y/5y/10y)
 030_fundamentals_leverage.sql   -- fundamentals operating_profit_ttm / depreciation_ttm / interest_ttm / borrowings
 031_expense_reimbursable.sql    -- expenses.reimbursable / reimbursed (true-spend filter + reimbursement tracking)
+032_learn.sql            -- learn_progress: the owner's Learn-portal progress document (one JSONB row)
 ```
 
 Row-Level Security policies live in `010_rls.sql` and `011_canary_checks.sql`

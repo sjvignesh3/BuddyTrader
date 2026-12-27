@@ -766,6 +766,10 @@
   const pct = (v, nd) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(nd == null ? 1 : nd));
   function renderList() {
     if (!listEl) return;
+    // A re-render of the same list must not move it: keep where the user scrolled to.
+    const listKey = (st.active ? st.active.kind + ':' + st.active.id : '') + '|' + (st.region || '');
+    const keepTop = listKey === renderList.lastKey ? listEl.scrollTop : null;
+    renderList.lastKey = listKey;
     listEl.innerHTML = '';
     const rows = visibleRows();
     publishNav(rows);
@@ -815,7 +819,7 @@
       item.addEventListener('mouseleave', hideHover);
       listEl.appendChild(item);
     });
-    scrollActiveIntoView();
+    if (keepTop == null) scrollActiveIntoView(true); else { listEl.scrollTop = keepTop; scrollActiveIntoView(); }
     renderFilterBar();
     ensureTvFund();
   }
@@ -1702,12 +1706,13 @@
     if (!S.toTradingView(symbol)) return;
     const my = ++switchSeq;
     const needsClear = DR && st.settings.tvDrawings && st.settings.tvDrawingsAuto && detectChartSymbol() !== symbol;
+    if (sweeping) { U.toast('A drawings sweep is running — press Stop first', 'info', 2000); return; }
     if (!needsClear) { doSwitch(symbol); return; }
     st.activeSymbol = symbol; highlightActive();
     let gone = false;
     const go = () => { if (gone || my !== switchSeq) return; gone = true; doSwitch(symbol); setTimeout(() => { if (!DR.state().ready && !DR.state().busy) DR.refresh(); }, 2500); };
     DR.beforeSwitch().then(go, go);
-    setTimeout(go, 3000);                                  // never let a stuck bridge block the switch
+    setTimeout(go, 7000);                                  // never let a stuck bridge block the switch (the clear waits for TradingView to save it)
   }
   function doSwitch(symbol) {
     const tvSym = S.toTradingView(symbol);
@@ -1717,6 +1722,10 @@
     renderHeld();
     renderDrawer();
     hideHover();
+    openSymbol(tvSym);
+  }
+  /** Type a TradingView symbol into the chart's own symbol search. */
+  function openSymbol(tvSym) {
     document.body.classList.add('px-switching');
     const btn = q1(TV.searchButton);
     if (!btn) { document.body.classList.remove('px-switching'); U.toast('TradingView symbol search button not found — selectors need updating', 'error'); return; }
@@ -1777,6 +1786,7 @@
     return null;
   }
   function syncActiveSymbol() {
+    if (sweeping) return;                // the sweep walks the chart through stocks: the panel stays put
     if (Date.now() - st.lastSwitchAt < 500) return;
     const sym = detectChartSymbol();
     if (sym) announce(sym);             // what the chart really shows -> linked Screener tab
@@ -1966,9 +1976,18 @@
       snapshot: e, heldValue: pos ? Number(pos.invested) || 0 : 0, settings: st.settings,
     }).then((done) => { if (done) U.send({ type: 'trades.open', force: true }).catch(() => {}); });
   }
-  function scrollActiveIntoView() {
+  /**
+   * Bring the active row into view — once per change of the active stock. The chart's title ticks
+   * with every price and re-runs the highlight; scrolling each time dragged the list back to the
+   * selected stock while the user was scrolling elsewhere.
+   */
+  let scrolledFor = null;
+  function scrollActiveIntoView(force) {
+    if (!force && st.activeSymbol === scrolledFor) return;
     const a = listEl.querySelector('.px-item.px-active');
-    if (a) a.scrollIntoView({ block: 'nearest' });
+    if (!a) return;
+    a.scrollIntoView({ block: 'nearest' });
+    scrolledFor = st.activeSymbol;
   }
   function observeTitle() {
     const t = document.querySelector('title');
@@ -2088,6 +2107,36 @@
   // =============================================================================
   // Chart drawings, saved per symbol (tv_drawings.js does the work)
   // =============================================================================
+  let sweeping = false;
+  /**
+   * Walk stocks so TradingView holds nothing but the current stock's drawings: each stock's
+   * drawings are saved here and taken off TradingView. Default = the stocks TradingView itself
+   * says still hold drawings; whole = every stock of the list on screen.
+   */
+  function runSweep(whole) {
+    if (!DR || sweeping) return;
+    const usage = DR.state().usage;
+    let symbols;
+    if (whole || !usage) {
+      symbols = visibleRows().map((r) => S.toTradingView(r.symbol)).filter(Boolean);
+      if (!symbols.length) { U.toast('No stocks in this list', 'info'); return; }
+      if (symbols.length > 60 && !window.confirm('Walk all ' + symbols.length + ' stocks of this list? It takes about ' + Math.ceil(symbols.length * 2 / 60) + ' min. Press Stop to end it early.')) return;
+    } else if (!usage.others.length) { U.toast('TradingView holds no drawings for other stocks — nothing to sweep', 'success', 2500); return; }
+    sweeping = true; renderDraw();
+    const back = st.activeSymbol;
+    DR.sweep({ symbols, go: openSymbol }).then((r) => {
+      sweeping = false;
+      st.activeSymbol = back; st.lastSwitchAt = 0;
+      syncActiveSymbol(); renderDraw();
+      const bits = [r.visited + ' of ' + r.total + ' stocks visited', r.cleared + ' drawings taken off TradingView'];
+      if (r.adopted) bits.push(r.adopted + ' newly saved');
+      if (r.skipped.length) bits.push(r.skipped.length + ' not found (' + r.skipped.slice(0, 3).map((x) => x.split(':').pop()).join(', ') + ')');
+      if (r.stopped === 'cooling') bits.push('stopped: TradingView paused saving, try again in a few minutes');
+      if (r.stopped === 'stopped') bits.push('stopped');
+      U.toast('Sweep: ' + bits.join(' · '), r.stopped === 'cooling' || r.error ? 'error' : 'success', 7000);
+    }, (e) => { sweeping = false; renderDraw(); U.toast(String(e.message || e), 'error'); });
+  }
+
   function renderDraw(s) {
     if (!drawEl) return;
     if (!DR || !st.settings || !st.settings.tvDrawings) { drawEl.style.display = 'none'; return; }
@@ -2097,7 +2146,7 @@
     drawEl.innerHTML = '';
     let text;
     if (!s.available) text = 'Drawings: waiting for the chart (reload the tab after an extension update)';
-    else text = (s.symbol || '—') + ' · ' + s.saved + ' saved' + (s.busy ? ' · working…' : '');
+    else text = (s.symbol || '—') + ' · ' + s.saved + ' saved' + (s.usage && s.usage.count != null ? ' · TV counts ' + s.usage.count : '') + (s.busy ? ' · working…' : '');
     const off = s.busy || !s.available;
     const btn = (label, title, fn, cls) => { const b = el('button', { class: 'px-small-btn' + (cls ? ' ' + cls : ''), title, text: label, onclick: fn }); b.disabled = off; return b; };
     const file = el('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
@@ -2108,7 +2157,7 @@
     });
     drawEl.appendChild(el('div', { class: 'px-draw-line' }, [
       el('span', { class: 'px-draw-ico', text: '✏' }),
-      el('span', { class: 'px-draw-text', text, title: 'Chart drawings are kept per symbol in this browser, so only the current symbol has its drawings on the TradingView chart.' }),
+      el('span', { class: 'px-draw-text', text, title: 'Chart drawings are kept per symbol in this browser, so only the current symbol has its drawings on the TradingView chart. "TV counts" is what TradingView counts against its drawings cap: this chart plus what it still stores for other stocks.' }),
       s.msg ? el('span', { class: 'px-draw-msg px-' + (s.tone || 'info'), text: s.msg, title: s.msg }) : null,
     ]));
     drawEl.appendChild(el('div', { class: 'px-draw-btns' }, [
@@ -2116,6 +2165,9 @@
       btn('Restore', 'Redraw the saved drawings of this symbol (replaces what is on the chart for it)', () => DR.restoreNow(false)),
       btn('↶', 'Undo: bring back the set that the last save replaced', () => DR.restoreNow(true)),
       autoOn ? null : btn('Clear', 'Take the drawings of this symbol off the chart (the saved set stays)', () => DR.clearChart()),
+      sweeping
+        ? el('button', { class: 'px-small-btn px-primary', title: 'Stop the sweep after the current stock', text: 'Stop', onclick: () => DR.stopSweep() })
+        : btn('Sweep', 'Free up TradingView: visit every stock it still holds drawings for, save them here and take them off. Shift+click walks every stock of this list instead (saves everything drawn on them).', (e) => runSweep(!!(e && e.shiftKey))),
       el('span', { class: 'px-header-spacer' }),
       el('button', { class: 'px-small-btn', title: 'Export every saved drawing to a file (backup)', text: '⇩', onclick: () => DR.exportAll().catch((e) => U.toast(e.message, 'error')) }),
       el('button', { class: 'px-small-btn', title: 'Import a drawings file (merged with what is saved)', text: '⇧', onclick: () => file.click() }),

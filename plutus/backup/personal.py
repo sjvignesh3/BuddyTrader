@@ -75,6 +75,7 @@ TABLES: Tuple[TableSpec, ...] = (
     TableSpec("ipo_applications", "journal"),
     TableSpec("ipo_sells", "journal"),                   # -> ipo_applications
     TableSpec("notebook_items", "journal"),
+    TableSpec("learn_progress", "journal"),              # Learn portal progress (one row)
     # expenses
     TableSpec("expense_categories", "expenses", self_ref_col="parent_id"),
     TableSpec("expense_recurring", "expenses"),          # -> categories

@@ -4,6 +4,7 @@ import RequireAuth, { ReadOnlyBanner } from "./components/AuthGate";
 import ConsolePage from "./pages/ConsolePage";
 import HomePage from "./pages/HomePage";
 import JournalPage from "./pages/JournalPage";
+import LearnPage from "./pages/LearnPage";
 import ExpensesPage from "./pages/ExpensesPage";
 import GoldRoundupPage from "./pages/GoldRoundupPage";
 import PositionSizerPage from "./pages/PositionSizerPage";
@@ -32,13 +33,16 @@ export default function App() {
     <div className="min-h-full flex flex-col">
       <Header />
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-6">
-        {/* Home and Gold Round-Up are the only public routes — every other
+        {/* Home, Gold Round-Up and Learn are the only public routes — every other
             tool sits behind the password gate, and the API enforces the same
             token server-side. Gold Round-Up is shareable by link because it
             is pure arithmetic: it calls no API and shows no personal data. */}
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/gold-roundup" element={<GoldRoundupPage />} />
+          {/* Learn is public for the same reason: static lessons and static
+              example charts, progress kept in the browser, no API call. */}
+          <Route path="/learn/*" element={<LearnPage />} />
           {/* Header's "Sign in" target: shows the lock screen while locked,
               bounces Home once unlocked. */}
           <Route

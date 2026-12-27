@@ -325,6 +325,10 @@ def create_app(*, supabase_client: Optional[Any] = None,
     from plutus.api.notebook import register_notebook_routes
     register_notebook_routes(app, cli)
 
+    # -- Learn portal (owner's course progress, mirrored from the browser) ----
+    from plutus.api.learn import register_learn_routes
+    register_learn_routes(app, cli)
+
     # -- Expense Tracker (writable; personal tool) ----------------------------
     from plutus.api.expenses import register_expense_routes
     register_expense_routes(app, cli)

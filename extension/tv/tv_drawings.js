@@ -33,10 +33,17 @@
     busy: false,
     msg: '', tone: '',    // tone: '' | ok | warn | error
     blocked: false,
+    usage: null,          // {count, others:[{symbol,count}], cooling} — what TradingView itself counts
+    sweep: null,          // {done, total, symbol} while a sweep walks the stocks
   };
   let lastSig = null, runSeq = 0, saveTimer = null, reconcileTimer = null, started = false;
   let preCleared = '';   // symbol whose drawings beforeSwitch() just took off the chart
   let leftBehind = null; // {symbol, count}: drawings still in TradingView because the symbol changed outside the panel
+  let partial = '';      // symbol whose restore was cut short: its chart copy is incomplete, so saves only ADD to the saved set
+  let retryTimer = null; const retries = {};
+  let sweepOn = false, sweepStop = false;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const short = (sym) => String(sym || '').split(':').pop();
 
   // ---- bridge ------------------------------------------------------------------
   let callId = 0;
@@ -97,7 +104,38 @@
   const mine = (cap, sym) => (cap.shapes || []).filter((sh) => D.normSymbol(sh.symbol) === sym);
 
   // ---- arrive at a symbol --------------------------------------------------------
-  function schedule(ms) { clearTimeout(reconcileTimer); reconcileTimer = setTimeout(reconcile, ms == null ? 150 : ms); }
+  function schedule(ms) { if (sweepOn) return; clearTimeout(reconcileTimer); reconcileTimer = setTimeout(reconcile, ms == null ? 150 : ms); }
+
+  /** Ask TradingView what it counts against the cap (the chart plus what its server stores for other symbols). */
+  async function readUsage() {
+    try {
+      const u = await call('usage', null, 1500);
+      if (!u || !u.known) { state.usage = null; return null; }
+      const by = {};
+      Object.keys(u.others || {}).forEach((k) => { const n = D.normSymbol(k); if (n) by[n] = (by[n] || 0) + u.others[k]; });
+      const others = Object.keys(by).map((k) => ({ symbol: k, count: by[k] })).sort((a, b) => b.count - a.count);
+      state.usage = { count: u.count, others, cooling: u.cooling || 0, autosave: u.autosave };
+    } catch (e) { state.usage = null; }
+    return state.usage;
+  }
+  function heldText() {
+    const o = (state.usage && state.usage.others) || [];
+    if (!o.length) return '';
+    return o.slice(0, 3).map((x) => short(x.symbol) + ' ' + x.count).join(', ') + (o.length > 3 ? ' +' + (o.length - 3) + ' more' : '');
+  }
+  function coolText() {
+    const ms = (state.usage && state.usage.cooling) || 0;
+    return ms > 0 ? 'TradingView paused saving for ~' + Math.max(1, Math.ceil(ms / 60000)) + ' min (too many changes), so drawings cleared meanwhile still count' : '';
+  }
+  /** A restore that TradingView cut short is tried again once the reason is gone (not while other stocks hold the room). */
+  function retryLater(cur) {
+    clearTimeout(retryTimer);
+    const n = retries[cur] || 0;
+    const cool = (state.usage && state.usage.cooling) || 0;
+    if (n >= 3 || (!cool && heldText())) return;
+    retries[cur] = n + 1;
+    retryTimer = setTimeout(() => { if (state.symbol === cur && partial === cur && !sweepOn) schedule(0); }, cool ? cool + 4000 : 30000);
+  }
 
   async function reconcile() {
     if (!on()) { emit('', ''); return; }
@@ -149,14 +187,27 @@
       const after = await call('capture');
       if (stale() || D.normSymbol(after.symbol) !== cur) return;
       const now = mine(after, cur);
-      if (!res.failed && !D.sameSet(now, p.final)) await saveSets({ [cur]: now.map((sh) => D.clean(sh, cur)) }, { [cur]: p.final });
-      state.saved = res.failed ? p.final.length : now.length;
+      const bad = res.failed > 0 || !!res.stopped;
+      if (!bad && !D.sameSet(now, p.final)) await saveSets({ [cur]: now.map((sh) => D.clean(sh, cur)) }, { [cur]: p.final });
+      partial = bad ? cur : '';
+      state.saved = bad ? p.final.length : now.length;
       state.onChart = now.length;
       lastSig = D.signature(now);
       state.ready = cur; state.lastReady = cur;
-      if (res.failed) emit(res.created + ' of ' + p.create.length + ' drawings restored (' + (res.errors[0] || 'TradingView refused the rest') + ')', 'warn');
-      else if (leftBehind) emit(leftBehind.symbol + ' still holds ' + leftBehind.count + ' on TradingView — switch stocks from this panel so they are cleared', 'warn');
-      else emit(p.create.length ? p.create.length + ' restored' : '', p.create.length ? 'ok' : '');
+      await readUsage();
+      if (stale()) return;
+      const held = heldText();
+      if (bad) {
+        const why = coolText() || (held ? 'TradingView still holds ' + held + ' for other stocks — press Sweep' : (res.errors[0] || 'TradingView refused the rest'));
+        emit(res.created + ' of ' + p.create.length + ' drawings restored: ' + why, 'warn');
+        retryLater(cur);
+      } else {
+        retries[cur] = 0;
+        if (held && coolText()) emit(coolText() + ' (' + held + ')', 'warn');
+        else if (held) emit('TradingView still holds ' + held + ' — press Sweep to save and clear them', 'warn');
+        else if (leftBehind && !state.usage) emit(leftBehind.symbol + ' still holds ' + leftBehind.count + ' on TradingView — switch stocks from this panel so they are cleared', 'warn');
+        else emit(p.create.length ? p.create.length + ' restored' : '', p.create.length ? 'ok' : '');
+      }
     } catch (e) {
       if (!stale()) emit(String(e.message || e), 'error');
     } finally {
@@ -170,9 +221,10 @@
    * take them off so they stop counting against TradingView's cap. Resolves quickly when there
    * is nothing to do; never rejects (a failure must not block the switch).
    */
-  async function beforeSwitch() {
-    if (!auto() || !state.available) return { cleared: 0 };
-    clearTimeout(saveTimer); clearTimeout(reconcileTimer);
+  function beforeSwitch() { return leave(false); }
+  async function leave(force) {
+    if ((!force && !auto()) || !state.available || (sweepOn && !force)) return { cleared: 0 };
+    clearTimeout(saveTimer); clearTimeout(reconcileTimer); clearTimeout(retryTimer);
     runSeq++;                                              // cancel a reconcile that is still running
     state.busy = true;
     try {
@@ -185,11 +237,15 @@
       const cleaned = list.map((sh) => D.clean(sh, cur));
       // A complete working copy replaces the saved set. A half-restored one (the stock was left
       // while its drawings were still being redrawn) is NOT saved: the saved set is already whole.
-      if (state.ready === cur || !before[cur].length) await saveSets({ [cur]: D.dedupe(cleaned) }, before);   // storage first
-      await call('remove', { ids: list.map((sh) => sh.id) }, 4000);
-      preCleared = cur; state.ready = ''; lastSig = null; state.onChart = 0;
+      // One whose restore TradingView cut short only ADDS to the saved set (what was drawn meanwhile).
+      if (partial === cur) await saveSets({ [cur]: D.merge(before[cur], cleaned) }, before);
+      else if (state.ready === cur || !before[cur].length) await saveSets({ [cur]: D.dedupe(cleaned) }, before);   // storage first
+      // The bridge waits until TradingView has SAVED the removal: its cap counts what its server
+      // stores for other symbols, so a removal that is not saved before the switch keeps counting.
+      const r = await call('remove', { ids: list.map((sh) => sh.id) }, 6000);
+      preCleared = cur; state.ready = ''; lastSig = null; state.onChart = 0; partial = '';
       if (leftBehind && leftBehind.symbol === cur) leftBehind = null;
-      return { cleared: list.length };
+      return { cleared: list.length, saved: r && r.saved, cooling: (r && r.cooling) || 0 };
     } catch (e) {
       emit('Could not clear before switching: ' + String(e.message || e), 'error');
       return { cleared: 0 };
@@ -200,7 +256,7 @@
   function touch(ms) { clearTimeout(saveTimer); saveTimer = setTimeout(() => autosave().catch(() => {}), ms == null ? 800 : ms); }
 
   async function autosave() {
-    if (!auto() || !state.ready || state.busy || state.blocked) return;
+    if (!auto() || !state.ready || state.busy || state.blocked || sweepOn) return;
     const cap = await call('capture');
     const cur = D.normSymbol(cap.symbol);
     if (cur !== state.ready) { schedule(50); return; }       // the symbol moved under us: reconcile handles it
@@ -209,8 +265,11 @@
     state.onChart = now.length;
     if (sig === lastSig) return;
     const before = await loadSets([cur]);
-    await saveSets({ [cur]: now.map((sh) => D.clean(sh, cur)) }, before);
-    lastSig = sig; state.saved = now.length;
+    const cleaned = now.map((sh) => D.clean(sh, cur));
+    const next = partial === cur ? D.merge(before[cur], cleaned) : cleaned;
+    await saveSets({ [cur]: next }, before);
+    lastSig = sig; state.saved = next.length;
+    await readUsage();
     emit('Saved', 'ok');
   }
 
@@ -272,6 +331,77 @@
     });
   }
 
+  // ---- sweep: walk stocks, save what TradingView holds for each, take it off -----------
+  async function waitSymbol(sym, ms) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      try {
+        const got = D.normSymbol((await call('info', null, 800)).symbol);
+        if (got === sym || (got && short(got) === short(sym))) return true;
+      } catch (e) { /* keep waiting */ }
+      await sleep(150);
+    }
+    return false;
+  }
+  /** On a stock during a sweep: keep its drawings (the saved set wins, the chart copy becomes the Undo set), then clear them. */
+  async function collect() {
+    await call('whenReady', { ms: 4000 }, 6000);
+    const cap = await call('capture');
+    const cur = D.normSymbol(cap.symbol);
+    const list = (cap.shapes || []).filter((sh) => { const s = D.normSymbol(sh.symbol); return !s || s === cur; });
+    if (!cur || !list.length) return { symbol: cur, onChart: 0, adopted: false, cooling: 0 };
+    const before = await loadSets([cur]);
+    const cleaned = D.dedupe(list.map((sh) => D.clean(sh, cur)));
+    const adopted = !before[cur].length;
+    if (adopted) await saveSets({ [cur]: cleaned }, before);
+    else if (!D.sameSet(cleaned, before[cur])) await sset({ [D.backupKey(cur)]: D.record(cur, cleaned) });
+    const r = await call('remove', { ids: list.map((sh) => sh.id) }, 6000);
+    return { symbol: cur, onChart: list.length, adopted, cooling: (r && r.cooling) || 0 };
+  }
+  /**
+   * Visit stocks one by one so nothing is left on TradingView but the current stock's drawings.
+   *   o.go(symbol)  switches the chart (the panel's own switcher)
+   *   o.symbols     stocks to visit; omitted = every stock TradingView says still holds drawings
+   * Returns {visited, cleared, adopted, skipped[], stopped, total}.
+   */
+  async function sweep(o) {
+    const res = { visited: 0, cleared: 0, adopted: 0, skipped: [], stopped: '', total: 0 };
+    if (sweepOn || !state.available || !o || typeof o.go !== 'function') { res.stopped = 'unavailable'; return res; }
+    sweepOn = true; sweepStop = false;
+    clearTimeout(saveTimer); clearTimeout(reconcileTimer); clearTimeout(retryTimer); runSeq++;
+    let origin = '';
+    try {
+      origin = D.normSymbol((await call('info', null, 1500)).symbol);
+      const first = await leave(true);                     // the stock on screen: saved and cleared like any switch
+      state.busy = true;
+      let list = o.symbols;
+      if (!list) { await readUsage(); list = ((state.usage && state.usage.others) || []).map((x) => x.symbol); }
+      list = Array.from(new Set(list.map(D.normSymbol).filter(Boolean))).filter((x) => x !== origin);
+      res.total = list.length;
+      if (first.cooling) res.stopped = 'cooling';
+      for (let i = 0; i < list.length && !res.stopped; i++) {
+        if (sweepStop) { res.stopped = 'stopped'; break; }
+        state.sweep = { done: i, total: list.length, symbol: list[i] };
+        emit('Sweep ' + (i + 1) + '/' + list.length + ' · ' + short(list[i]), '');
+        o.go(list[i]);
+        if (!(await waitSymbol(list[i], 8000))) { res.skipped.push(list[i]); continue; }
+        const r = await collect();
+        res.visited++; res.cleared += r.onChart; if (r.adopted && r.onChart) res.adopted++;
+        if (r.cooling) res.stopped = 'cooling';             // TradingView stopped saving: going on would only pile up unsaved removals
+        await sleep(200);
+      }
+    } catch (e) { res.error = String(e.message || e); }
+    try {
+      if (origin && res.total) { o.go(origin); await waitSymbol(origin, 8000); }
+    } catch (e) { /* stay where we are */ }
+    sweepOn = false; state.sweep = null; state.busy = false; preCleared = ''; leftBehind = null; state.ready = '';
+    await readUsage();
+    emit(res.error ? 'Sweep stopped: ' + res.error : (res.stopped === 'cooling' ? coolText() || 'TradingView paused saving — try the sweep again in a few minutes' : ''), res.error || res.stopped === 'cooling' ? 'warn' : '');
+    schedule(200);                                         // redraw the stock we came back to
+    return res;
+  }
+  function stopSweep() { sweepStop = true; }
+
   async function allSets() {
     const all = await sget(null);
     const out = {};
@@ -329,5 +459,5 @@
   /** Settings changed (enabled / auto). */
   function refresh() { schedule(50); }
 
-  root.PlutusTvDrawings = { init, refresh, state: () => Object.assign({}, state), saveNow, restoreNow, clearChart, beforeSwitch, exportAll, importText, summary, flush: () => autosave().catch(() => {}) };
+  root.PlutusTvDrawings = { init, refresh, state: () => Object.assign({}, state), saveNow, restoreNow, clearChart, beforeSwitch, sweep, stopSweep, exportAll, importText, summary, flush: () => autosave().catch(() => {}) };
 })(typeof self !== 'undefined' ? self : this);
