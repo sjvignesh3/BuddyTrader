@@ -58,6 +58,8 @@ export interface Checks {
 export interface Outcome {
   exit_i: number; exit: number; how: "target" | "stop" | "time";
   r: number; cost?: number; pnl?: number; net?: number; r_net?: number; cost_r?: number;
+  /** Wording for the exit marker when the default ("Stopped out −1R") does not fit, e.g. a trade closed by hand. */
+  label?: string;
 }
 
 export interface RuleTrade {
@@ -101,6 +103,12 @@ export interface ExampleRef {
   dir?: number;
   /** Named price bands [low, high] for the chart-marking exercises. */
   zones?: Record<string, [number, number]>;
+  /** Extra labelled price lines drawn with the trade (mistake-clinic examples). */
+  lines?: { price: number; label: string; tone?: "note" | "stop" | "entry" | "target" }[];
+  /** What the course's own rules would have done on the same signal (mistake-clinic examples). */
+  plan?: RuleTrade;
+  /** Room at entry, in units of the stock's average daily range (Part 15 examples). */
+  room?: { adr: number; used: number; proj: number; stop: number };
 }
 
 export interface StudyRow {
@@ -190,7 +198,7 @@ export interface Question {
   lesson?: string;
 }
 
-export type CalcKind = "cpr" | "cost" | "size" | "expectancy";
+export type CalcKind = "cpr" | "cost" | "size" | "expectancy" | "room";
 export type DataTable = "study_fixed" | "study_own" | "backtest_grade" | "backtest_kind"
   | "backtest_stop" | "patterns"
   | "bias" | "relation" | "reach" | "follow" | "align" | "virgin" | "gaps" | "clock" | "camarilla"
@@ -202,7 +210,10 @@ export type DataTable = "study_fixed" | "study_own" | "backtest_grade" | "backte
   | "brk_fuel" | "brk_wick"
   // Market context (study_context)
   | "idx_follow" | "idx_trades" | "idx_cpr" | "idx_bias" | "rs" | "rs_trades" | "sector" | "daytype"
-  | "idx_daytype" | "idx_firsthour" | "firsthour" | "firsthour_pos" | "firsthour_break" | "opentype" | "weekday" | "expiry";
+  | "idx_daytype" | "idx_firsthour" | "firsthour" | "firsthour_pos" | "firsthour_break" | "opentype" | "weekday" | "expiry"
+  | "adr_stocks" | "adr_day" | "adr_clock" | "adr_room" | "adr_target" | "adr_stop" | "stop_noise" | "candle_clock" | "adr_after"
+  | "mis_chase" | "mis_stop" | "mis_time" | "mis_cost"
+  | "exec_stop" | "exec_limit" | "exec_open" | "exec_last" | "exec_exdiv" | "tax_example";
 
 /** One thing to find on a chart by clicking a price. */
 export interface MarkTask {
@@ -265,7 +276,7 @@ export interface Lesson {
 
 export interface Part {
   id: number;
-  /** Shown before the number for parts that sit outside the core ten ("Toolkit", "Deep dive"). */
+  /** Shown before the number for parts that sit outside the core ten ("Toolkit", "Deep dive", "Clinic"). */
   tag?: string;
   /** Where it fits, for parts read out of numeric order. */
   after?: string;

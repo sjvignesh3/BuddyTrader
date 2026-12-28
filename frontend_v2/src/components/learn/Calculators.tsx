@@ -5,7 +5,7 @@
 // -----------------------------------------------------------------------------
 import { useState, type ReactNode } from "react";
 import {
-  DEFAULT_RATES, ZONE_LABEL, checkPlan, computeLevels, expectancy, roundTripCost,
+  DEFAULT_RATES, ZONE_LABEL, checkPlan, computeLevels, expectancy, roomCheck, roundTripCost,
   sizePosition, tradeResult, widthClass, zone, type CostRates, type Direction,
 } from "../../lib/learnCpr";
 import { useLearn } from "../../lib/learnStore";
@@ -241,6 +241,59 @@ export function SizeCalc() {
             {chk.rr < 1.5 && " Reward is under 1.5 times the risk — the course rule is to skip this."}
           </p>
         </>
+      )}
+    </CalcCard>
+  );
+}
+
+// ---- Room against the average daily range ----------------------------------------------
+
+export function RoomCalc() {
+  const [ranges, setRanges] = useState("11, 9, 12, 10, 11, 8.5, 13, 10, 9, 11.5");
+  const [high, setHigh] = useState("506");
+  const [low, setLow] = useState("501");
+  const [entry, setEntry] = useState("505");
+  const [stop, setStop] = useState("503.5");
+  const [target, setTarget] = useState("509.5");
+  const list = ranges.split(/[\s,;]+/).map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
+  const adr = list.length ? list.reduce((a, b) => a + b, 0) / list.length : NaN;
+  const rm = roomCheck(adr, num(high), num(low), num(entry), num(stop), num(target));
+  const pctOf = (x: number) => `${Math.round(x * 100)}%`;
+  return (
+    <CalcCard title="Room — the trade against the stock's average daily range"
+              hint="Type the high-to-low range of the last ten daily candles (in rupees), then today's high and low so far and your plan.">
+      <label className="block text-xs text-brand-mute">
+        Last ten daily ranges, in rupees
+        <input value={ranges} onChange={(e) => setRanges(e.target.value)} inputMode="decimal"
+               className="mt-1 w-full rounded-lg border border-brand-border bg-white px-3 py-2 text-sm text-brand-text tabular-nums" />
+      </label>
+      <div className="mt-3 grid gap-3 grid-cols-2 sm:grid-cols-5">
+        <Num label="Today's high so far" value={high} onChange={setHigh} />
+        <Num label="Today's low so far" value={low} onChange={setLow} />
+        <Num label="Entry" value={entry} onChange={setEntry} />
+        <Num label="Stop" value={stop} onChange={setStop} />
+        <Num label="Target" value={target} onChange={setTarget} />
+      </div>
+      {Number.isFinite(adr) && (
+        <div className="mt-3 grid gap-2 grid-cols-2 sm:grid-cols-4">
+          <Stat label={`ADR (${list.length} day${list.length === 1 ? "" : "s"})`} value={inr(adr)} />
+          {rm.valid && <Stat label="ADR already used today" value={pctOf(rm.used)} />}
+          {rm.valid && <Stat label="Day's range if the target is hit" value={`${rm.needed.toFixed(2)} × ADR`}
+                             tone={rm.needed > 1 ? "text-rose-700" : ""} />}
+          {rm.valid && <Stat label="Stop, as a share of ADR" value={`${(rm.stopShare * 100).toFixed(1)}%`}
+                             tone={rm.stopShare < 0.1 ? "text-rose-700" : ""} />}
+        </div>
+      )}
+      {Number.isFinite(adr) && !rm.valid && (
+        <p className="mt-2 text-xs text-rose-700">Check the plan: the stop and the target must be on opposite sides of the entry.</p>
+      )}
+      {rm.valid && (
+        <p className="mt-2 text-xs text-brand-mute">
+          Reward-to-risk {rm.rr.toFixed(2)}.
+          {rm.stopShare < 0.1 && " The stop is under a tenth of the ADR: in the course's data such stops were hit about three times in four, and charges took about half the risk."}
+          {rm.needed > 1 && " The target needs a day larger than the stock's usual range: in the course's data such targets were reached about one time in four, against more than one in three for nearer ones."}
+          {rm.stopShare >= 0.1 && rm.needed <= 1 && " Nothing here argues against the trade. This is a check on room, not a reason to take it."}
+        </p>
       )}
     </CalcCard>
   );

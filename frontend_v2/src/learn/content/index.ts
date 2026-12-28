@@ -1,5 +1,6 @@
 // -----------------------------------------------------------------------------
-// The course: the ten core parts plus three added ones (11 toolkit, 12 and 13 deep dives), in reading order,
+// The course: the ten core parts plus seven added ones (11, 16 and 17 toolkits; 12, 13 and 15 deep dives; 14 clinic),
+// in reading order,
 // plus lookups the pages need.
 // -----------------------------------------------------------------------------
 import type { Lesson, Part, Question } from "../types";
@@ -16,8 +17,15 @@ import { part10 } from "./part10";
 import { part11 } from "./part11";
 import { part12 } from "./part12";
 import { part13 } from "./part13";
+import { part14 } from "./part14";
+import { part15 } from "./part15";
+import { part16 } from "./part16";
+import { part17 } from "./part17";
 
-export const PARTS: Part[] = [part1, part11, part2, part3, part4, part5, part6, part12, part13, part7, part8, part9, part10];
+export const PARTS: Part[] = [
+  part1, part11, part2, part3, part4, part5, part6, part12, part13, part15, part7, part16, part8, part14, part9, part17,
+  part10,
+];
 
 export const LESSONS: Lesson[] = PARTS.flatMap((p) => p.lessons);
 

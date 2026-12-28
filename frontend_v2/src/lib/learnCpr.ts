@@ -248,6 +248,40 @@ export function expectancy(winRate: number, avgWinR: number, avgLossR: number): 
   return Math.round((winRate * avgWinR - (1 - winRate) * avgLossR) * 100) / 100;
 }
 
+export interface RoomCheck {
+  valid: boolean;
+  /** Share of the average daily range already covered today (1 = a full ADR). */
+  used: number;
+  /** The day's range, in ADRs, if the target is reached. */
+  needed: number;
+  /** Stop distance as a share of the ADR. */
+  stopShare: number;
+  /** Reward-to-risk of the plan. */
+  rr: number;
+}
+
+/**
+ * Room for a trade, measured against the stock's average daily range (ADR, in
+ * rupees): how much of it today's high and low have already used, how large
+ * the day would have to become for the target to be hit, and how big the stop
+ * is against it.
+ */
+export function roomCheck(adr: number, dayHigh: number, dayLow: number, entry: number, stop: number, target: number): RoomCheck {
+  const bad = { valid: false, used: 0, needed: 0, stopShare: 0, rr: 0 };
+  if (![adr, dayHigh, dayLow, entry, stop, target].every(Number.isFinite) || adr <= 0 || dayHigh < dayLow) return bad;
+  const risk = Math.abs(entry - stop);
+  if (risk <= 0 || (target - entry) * (entry - stop) <= 0) return bad;
+  const hi = Math.max(dayHigh, entry), lo = Math.min(dayLow, entry);
+  const r = (x: number) => Math.round(x * 100) / 100;
+  return {
+    valid: true,
+    used: r((hi - lo) / adr),
+    needed: r((Math.max(hi, target) - Math.min(lo, target)) / adr),
+    stopShare: Math.round((risk / adr) * 1000) / 1000,
+    rr: r(Math.abs(target - entry) / risk),
+  };
+}
+
 /** Round a price to the exchange tick (₹0.05). */
 export function toTick(price: number): number {
   return r2(Math.round(price / TICK) * TICK);

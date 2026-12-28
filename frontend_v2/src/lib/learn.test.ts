@@ -1,6 +1,6 @@
 // Learn portal — the arithmetic and bookkeeping the lessons rely on.
 import { describe, expect, it } from "vitest";
-import { checkPlan, computeLevels, expectancy, relation, roundTripCost, side, sizePosition, tradeResult,
+import { checkPlan, computeLevels, expectancy, relation, roomCheck, roundTripCost, side, sizePosition, tradeResult,
          widthClass, zone } from "./learnCpr";
 import { DEFAULT_SETTINGS, addDays, attemptVerdict, dueReviewIds, emptyState, gradeCheckpoint, journalStats,
          lessonsToRevisit, markScenario, normaliseState, recordAnswer, type PaperTrade } from "./learnProgress";
@@ -93,6 +93,19 @@ describe("costs and trade maths", () => {
   it("expectancy", () => {
     expect(expectancy(0.36, 2.8, 1)).toBe(0.37);
     expect(expectancy(0.6, 0.5, 1.2)).toBe(-0.18);
+  });
+
+  it("room against the average daily range", () => {
+    // ADR 20, day so far 506 to 498 (8 = 40% used); long 505 → 512 would make the day 14 wide (0.7 ADR).
+    expect(roomCheck(20, 506, 498, 505, 503, 512)).toEqual({ valid: true, used: 0.4, needed: 0.7, stopShare: 0.1, rr: 3.5 });
+    // A short whose target is below the day's low stretches the range downward.
+    expect(roomCheck(10, 300, 292, 293, 294.5, 288)).toMatchObject({ used: 0.8, needed: 1.2, stopShare: 0.15 });
+    // An entry outside the day's range so far widens it.
+    expect(roomCheck(10, 100, 96, 101, 100, 103).used).toBe(0.5);
+    // Nonsense in, "not valid" out: no ADR, a target on the stop's side, a zero stop.
+    expect(roomCheck(0, 506, 498, 505, 503, 512).valid).toBe(false);
+    expect(roomCheck(20, 506, 498, 505, 503, 500).valid).toBe(false);
+    expect(roomCheck(20, 506, 498, 505, 505, 512).valid).toBe(false);
   });
 });
 

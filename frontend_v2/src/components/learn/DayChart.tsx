@@ -28,7 +28,7 @@ export function ruleOverlay(t: RuleTrade, showExit: boolean): TradeOverlay {
     dir: t.dir, entry: t.entry, stop: t.stop, target: t.target, i: t.i,
     exit: showExit && o ? {
       i: o.exit_i, price: o.exit,
-      label: `${o.how === "target" ? "Target hit" : o.how === "stop" ? "Stopped out" : "Time exit"} ${o.r > 0 ? "+" : ""}${o.r}R`,
+      label: o.label ?? `${o.how === "target" ? "Target hit" : o.how === "stop" ? "Stopped out" : "Time exit"} ${o.r > 0 ? "+" : ""}${o.r}R`,
     } : undefined,
   };
 }
@@ -244,14 +244,17 @@ export function DayExample({ ex, opts }: { ex: string; opts: DayBlockOpts }) {
     sides.push(prev === "above" && i - shownMarks[k - 1]! <= 14 ? "below" : "above");
   });
   const marks: ChartMark[] = shownMarks
-    .map((i, k) => ({ i, text: opts.markLabels?.[k] ?? "Here", pos: sides[k]!, tone: "note" }));
+    .map((i, k): ChartMark => ({ i, text: opts.markLabels?.[k] ?? "Here", pos: sides[k]!, tone: "note" }))
+    // An empty label hides that mark (the trade overlay already shows the entry and the exit).
+    .filter((m) => m.text !== "");
   const trade = opts.showTrade && ref.trade && ref.trade.i < n
     ? ruleOverlay(ref.trade, (ref.trade.out?.exit_i ?? 999) < n) : undefined;
 
   return (
     <ChartFrame caption={<><span className="font-semibold text-brand-text">Real data.</span> {opts.caption}</>}>
       <Legend layers={layers} />
-      <DayChart day={day.data} upto={n} layers={layers} noPrev={opts.noPrev} marks={marks} trade={trade} />
+      <DayChart day={day.data} upto={n} layers={layers} noPrev={opts.noPrev} marks={marks} trade={trade}
+                extraLines={trade ? (ref.lines ?? []).map((l) => ({ price: l.price, label: l.label, tone: l.tone ?? "note", dash: true, pin: true })) : []} />
       <div className="mt-2"><DayFacts day={day.data} at={lastShown?.[4]} /></div>
       {(opts.replay || start < full) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">

@@ -234,14 +234,15 @@ def _idx_at_or_before(t: List[str], hhmm: str) -> int:
     return last
 
 
-def find_trigger(d: Day) -> Optional[Tuple[int, str, int]]:
-    """First course entry event of the day: (candle index, kind, direction)."""
+def find_trigger(d: Day, first: str = FIRST_ENTRY, last: str = LAST_ENTRY) -> Optional[Tuple[int, str, int]]:
+    """First course entry event of the day: (candle index, kind, direction).
+    `first` and `last` bound the candles searched; the course's own window is the default."""
     lv = d.lv
     tol = d.open * 0.0005
     for i in range(1, len(d.t)):
-        if d.t[i] < FIRST_ENTRY:
+        if d.t[i] < first:
             continue
-        if d.t[i] > LAST_ENTRY:
+        if d.t[i] > last:
             break
         o, h, l, c = d.o[i], d.h[i], d.l[i], d.c[i]
         before = d.c[:i]
@@ -1380,6 +1381,14 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
     for key, e in more.items():
         ex_out[key] = dict(e, day=day_id(e["day"]))
 
+    # --- Parts 14 to 17: mistake clinic, room, execution, tax figures -----------
+    # Again picked after everything above, so no earlier day id moves.
+    from plutus.learn import extra2 as X2
+
+    adr, exdiv = X2.daily_facts(raw, list(by_sym))
+    for key, e in X2.pick_clinic(days, trades, day_of, adr, set(ids)).items():
+        ex_out[key] = dict(e, day=day_id(e["day"]))
+
     multi = pick_multi(by_sym)
     (out / "days").mkdir(parents=True, exist_ok=True)
     (out / "multi").mkdir(parents=True, exist_ok=True)
@@ -1403,7 +1412,9 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
         scenarios=scen_out, replays=replay_out, examples=ex_out, multi=sorted(multi),
         study=study_width(days), tables={**study_claims(days), **study_confirm(days, trades),
                     **study_traps(days, trades, day_of), **study_risk(trades, day_of),
-                    **X.study_breaks(days, idx), **X.study_context(days, trades, day_of, idx)},
+                    **X.study_breaks(days, idx), **X.study_context(days, trades, day_of, idx),
+                    **X2.study_room(days, trades, day_of, adr), **X2.study_mistakes(days, trades, day_of),
+                    **X2.study_execution(days, trades, day_of, exdiv), **X2.tax_example(trades)},
         backtest=summarise_trades(trades),
         patterns=pattern_stats(all_patterns),
     )

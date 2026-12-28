@@ -19,7 +19,7 @@ import { LESSONS, PARTS, QUESTIONS, lessonIndex, partOfLesson } from "../learn/c
 import { GLOSSARY, SHEETS } from "../learn/content/reference";
 import { partName, type Lesson, type Part, type Question } from "../learn/types";
 import { Blocks, Md, Note, QuizCard } from "../components/learn/Blocks";
-import { CostCalc, CprCalc, ExpectancyCalc, SizeCalc } from "../components/learn/Calculators";
+import { CostCalc, CprCalc, ExpectancyCalc, RoomCalc, SizeCalc } from "../components/learn/Calculators";
 import ScenarioTrainer from "../components/learn/ScenarioTrainer";
 import ReplayTrainer from "../components/learn/ReplayTrainer";
 import PaperJournal from "../components/learn/PaperJournal";
@@ -226,7 +226,7 @@ function Dashboard() {
           <li>Scenario practice shows a real chart up to a decision candle and asks long, short or stay out. It is marked against the checklist — never against what the price did next.</li>
           <li>The replay trainer plays a real session one candle at a time and logs your trades to the paper journal, costs included.</li>
           <li>From Part 2, each checkpoint also gives a chart task for TradingView. Send the screenshot in chat for a review of your levels and reasoning.</li>
-          <li>Parts 11 to 13 were added after the core ten. They sit in the list where they are best read: the TradingView toolkit after Part 1, the two deep dives after Part 6.</li>
+          <li>Parts 11 to 17 were added after the core ten. They sit in the list where they are best read: the TradingView toolkit after Part 1; the deep dives on fake breakouts, market context and volatility after Part 6; execution after Part 7; the mistake clinic after Part 8; tax and records after Part 9.</li>
         </ul>
         {ix.data && (
           <p className="mt-3 text-xs text-brand-mute leading-relaxed">
@@ -576,12 +576,13 @@ function ToolsView() {
     <div>
       <h1 className="font-display text-3xl font-bold tracking-tight">Calculators</h1>
       <p className="mt-2 text-brand-mute leading-relaxed">
-        The four pieces of arithmetic behind every trade plan: where the levels are, what the trade costs, how many
-        shares to take, and what the method earns over many trades.
+        The arithmetic behind every trade plan: where the levels are, how many shares to take, what the trade costs,
+        how much of the day's usual range is left, and what the method earns over many trades.
       </p>
       <CprCalc />
       <SizeCalc />
       <CostCalc />
+      <RoomCalc />
       <ExpectancyCalc />
     </div>
   );

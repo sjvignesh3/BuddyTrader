@@ -81,7 +81,7 @@ describe("course content", () => {
   });
 
   it("keeps the added parts in their reading order", () => {
-    expect(PARTS.map((p) => p.id)).toEqual([1, 11, 2, 3, 4, 5, 6, 12, 13, 7, 8, 9, 10]);
+    expect(PARTS.map((p) => p.id)).toEqual([1, 11, 2, 3, 4, 5, 6, 12, 13, 15, 7, 16, 8, 14, 9, 17, 10]);
   });
 
   it("gives each part a checkpoint with at least one must-know question", () => {
