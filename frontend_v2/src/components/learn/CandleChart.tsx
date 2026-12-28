@@ -45,7 +45,7 @@ const VOL_H = 52;
 export default function CandleChart({
   candles, total, lines = [], bands = [], series = [], marks = [], splits = [],
   highlight = [], dimBefore = 0, volume = false, height = 340, onPick, pickLabel,
-  xLabels, inset = 0,
+  xLabels, inset = 0, room = 0,
 }: {
   candles: ChartCandle[];
   /** Empty slots on each side — centres a short drawn figure. */
@@ -68,6 +68,8 @@ export default function CandleChart({
   onPick?: (price: number, i: number) => void;
   pickLabel?: string;
   xLabels?: { i: number; text: string }[];
+  /** Extra empty price space above and below, as a fraction of the range (click exercises). */
+  room?: number;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<{ i: number; price: number } | null>(null);
@@ -95,12 +97,12 @@ export default function CandleChart({
         if (near(b.to)) { yMin = Math.min(yMin, b.to); yMax = Math.max(yMax, b.to); }
       }
     }
-    const pad = (yMax - yMin) * 0.07 || span * 0.07;
+    const pad = (yMax - yMin) * (0.07 + room) || span * (0.07 + room);
     yMin -= pad; yMax += pad;
     const y = (price: number) => PAD_T + ((yMax - price) / (yMax - yMin)) * plotH;
     const priceAt = (py: number) => yMax - ((py - PAD_T) / plotH) * (yMax - yMin);
     return { yMin, yMax, y, priceAt };
-  }, [candles, lines, bands, plotH]);
+  }, [candles, lines, bands, plotH, room]);
 
   const { y, yMin, yMax } = geo;
   const x = (i: number) => PAD_L + (i + inset + 0.5) * cw;

@@ -34,8 +34,8 @@ export function ruleOverlay(t: RuleTrade, showExit: boolean): TradeOverlay {
 }
 
 export function DayChart({
-  day, upto, layers = DEFAULT_LAYERS, noPrev = false, marks = [], trade, extraLines = [],
-  height = 360, onPick, pickLabel,
+  day, upto, layers = DEFAULT_LAYERS, noPrev = false, marks = [], trade, extraLines = [], extraBands = [],
+  height = 360, onPick, pickLabel, room,
 }: {
   day: DayData;
   /** Reveal only the first N candles of the day. */
@@ -46,9 +46,11 @@ export function DayChart({
   marks?: ChartMark[];
   trade?: TradeOverlay;
   extraLines?: ChartLine[];
+  extraBands?: ChartBand[];
   height?: number;
   onPick?: (price: number, todayIndex: number) => void;
   pickLabel?: string;
+  room?: number;
 }) {
   const built = useMemo(() => {
     const prev = noPrev ? [] : day.p.map(toCandle);
@@ -110,6 +112,7 @@ export function DayChart({
       }
     }
     lines.push(...extraLines);
+    bands.push(...extraBands);
 
     const xLabels = [] as { i: number; text: string }[];
     for (const want of ["11:00", "13:00", "15:00"]) {
@@ -117,7 +120,7 @@ export function DayChart({
       if (k >= 0) xLabels.push({ i: off + k, text: want });
     }
     return { candles: [...prev, ...shown], off, lines, bands, series, marks: allMarks, xLabels };
-  }, [day, upto, layers, noPrev, marks, trade, extraLines]);
+  }, [day, upto, layers, noPrev, marks, trade, extraLines, extraBands]);
 
   return (
     <CandleChart
@@ -127,7 +130,7 @@ export function DayChart({
       dimBefore={built.off} volume={layers.includes("volume")} height={height}
       xLabels={built.xLabels}
       onPick={onPick ? (price, i) => onPick(price, i - built.off) : undefined}
-      pickLabel={pickLabel}
+      pickLabel={pickLabel} room={room}
     />
   );
 }
@@ -233,9 +236,15 @@ export function DayExample({ ex, opts }: { ex: string; opts: DayBlockOpts }) {
   if (!day.data || !ref) return <Loading error={null} />;
 
   const lastShown = day.data.c[Math.max(0, n - 1)];
-  const marks: ChartMark[] = (ref.marks ?? [])
-    .filter((i) => i < n)
-    .map((i, k) => ({ i, text: opts.markLabels?.[k] ?? "Here", pos: "above", tone: "note" }));
+  // Marks that sit close together take alternate sides of the candles, so their labels do not overlap.
+  const shownMarks = (ref.marks ?? []).filter((i) => i < n);
+  const sides: ("above" | "below")[] = [];
+  shownMarks.forEach((i, k) => {
+    const prev = sides[k - 1];
+    sides.push(prev === "above" && i - shownMarks[k - 1]! <= 14 ? "below" : "above");
+  });
+  const marks: ChartMark[] = shownMarks
+    .map((i, k) => ({ i, text: opts.markLabels?.[k] ?? "Here", pos: sides[k]!, tone: "note" }));
   const trade = opts.showTrade && ref.trade && ref.trade.i < n
     ? ruleOverlay(ref.trade, (ref.trade.out?.exit_i ?? 999) < n) : undefined;
 

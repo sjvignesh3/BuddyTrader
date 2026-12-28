@@ -229,7 +229,7 @@ export const part10: Part = {
       summary: "What the final test covers, the 50-trade paper plan, the conditions for risking real money — and the conditions for deciding not to.",
       blocks: [
         h("The final test"),
-        p("This part's checkpoint is the final test: about 45 questions drawn from all ten parts, including calculations, chart pictures and live-situation decisions. The pass mark is the same as every checkpoint, and as in every checkpoint **a single wrong must-know answer fails it**, because each of those is a rule that protects the account. Here more than a third of the questions are of that kind."),
+        p("This part's checkpoint is the final test: about 45 questions drawn from the ten core parts, including calculations, chart pictures and live-situation decisions. The pass mark is the same as every checkpoint, and as in every checkpoint **a single wrong must-know answer fails it**, because each of those is a rule that protects the account. Here more than a third of the questions are of that kind."),
         ul("Take it when Parts 1 to 9 are passed and you have met the scenario and replay standards.",
            "Keep a calculator and paper ready. Do not look things up; the point is what you can do unaided.",
            "If you do not pass, the result lists the lessons to revisit. Come back after at least a day."),
@@ -296,7 +296,7 @@ export const part10: Part = {
     },
   ],
   checkpoint: {
-    intro: "The final test. About 45 questions from all ten parts: calculations, pictures and decisions. One wrong must-know answer fails it. Calculator and paper allowed; notes are not.",
+    intro: "The final test. About 45 questions from the ten core parts: calculations, pictures and decisions. One wrong must-know answer fails it. Calculator and paper allowed; notes are not.",
     questions: ([
       // Part 1
       ask("10.cp-1", "By what time must an intraday position be closed under the course's rules?",

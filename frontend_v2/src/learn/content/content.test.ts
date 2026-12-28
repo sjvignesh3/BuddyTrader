@@ -2,6 +2,15 @@
 // answer is not parked in one slot.
 import { describe, expect, it } from "vitest";
 import { LESSONS, PARTS, QUESTIONS } from "./index";
+// The generated data the lessons point into, read as text so the test needs no fetch.
+import indexSource from "../../../public/learn/index.json?raw";
+
+interface DataIndex {
+  examples: Record<string, { marks?: unknown[]; zones?: Record<string, [number, number]> }>;
+  multi: Record<string, unknown> | { id: string }[];
+  tables: Record<string, unknown>;
+}
+const INDEX = JSON.parse(indexSource) as DataIndex;
 
 describe("course content", () => {
   const all = Object.values(QUESTIONS);
@@ -40,6 +49,39 @@ describe("course content", () => {
     const counts = [0, 0, 0, 0, 0];
     for (const q of all) counts[q.answer] = (counts[q.answer] ?? 0) + 1;
     expect(Math.max(...counts) / all.length).toBeLessThan(0.45);
+  });
+
+  it("only points at example days, tables and click zones that exist in the built data", () => {
+    for (const lesson of LESSONS) {
+      for (const b of lesson.blocks) {
+        if (b.t === "day") expect(INDEX.examples[b.ex], `${lesson.id} day ${b.ex}`).toBeDefined();
+        // Study, pattern and backtest tables are assembled by the page from other keys of the index.
+        if (b.t === "data" && !/^(study_|patterns$|backtest_)/.test(b.table)) {
+          expect(INDEX.tables[b.table], `${lesson.id} table ${b.table}`).toBeDefined();
+        }
+        if (b.t !== "mark") continue;
+        expect(b.opts.tasks.length, `${lesson.id} mark tasks`).toBeGreaterThan(0);
+        if (!b.ex) {
+          // A drawn figure carries its zones as price pairs.
+          for (const task of b.opts.tasks) expect(Array.isArray(task.zone), `${lesson.id} drawn zone`).toBe(true);
+          continue;
+        }
+        const ex = INDEX.examples[b.ex];
+        expect(ex, `${lesson.id} mark ${b.ex}`).toBeDefined();
+        if (b.opts.uptoMark !== undefined) {
+          expect(ex?.marks?.[b.opts.uptoMark], `${lesson.id} ${b.ex} mark ${b.opts.uptoMark}`).toBeDefined();
+        }
+        for (const task of b.opts.tasks) {
+          if (typeof task.zone === "string") {
+            expect(ex?.zones?.[task.zone], `${lesson.id} ${b.ex} zone ${task.zone}`).toBeDefined();
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps the added parts in their reading order", () => {
+    expect(PARTS.map((p) => p.id)).toEqual([1, 11, 2, 3, 4, 5, 6, 12, 13, 7, 8, 9, 10]);
   });
 
   it("gives each part a checkpoint with at least one must-know question", () => {

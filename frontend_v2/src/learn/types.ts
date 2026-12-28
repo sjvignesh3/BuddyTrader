@@ -97,6 +97,10 @@ export interface ExampleRef {
   level?: string;
   side?: string;
   trade?: RuleTrade;
+  /** +1 an upside break, −1 a downside break (break-anatomy examples). */
+  dir?: number;
+  /** Named price bands [low, high] for the chart-marking exercises. */
+  zones?: Record<string, [number, number]>;
 }
 
 export interface StudyRow {
@@ -192,7 +196,35 @@ export type DataTable = "study_fixed" | "study_own" | "backtest_grade" | "backte
   | "bias" | "relation" | "reach" | "follow" | "align" | "virgin" | "gaps" | "clock" | "camarilla"
   | "checks" | "rvol" | "volclock" | "vwap" | "vwap_cross" | "rsi"
   | "fakeout" | "afterstop" | "entrytime" | "stopsize" | "gaptrades" | "setups" | "setups_dir" | "setups_grade"
-  | "opening" | "failedbreak" | "manage" | "fifty";
+  | "opening" | "failedbreak" | "manage" | "fifty"
+  // Break anatomy (plutus/learn/extra.py study_breaks)
+  | "brk_depth" | "brk_size" | "brk_volume" | "brk_backdrop" | "brk_next" | "brk_entry" | "brk_after"
+  | "brk_fuel" | "brk_wick"
+  // Market context (study_context)
+  | "idx_follow" | "idx_trades" | "idx_cpr" | "idx_bias" | "rs" | "rs_trades" | "sector" | "daytype"
+  | "idx_daytype" | "idx_firsthour" | "firsthour" | "firsthour_pos" | "firsthour_break" | "opentype" | "weekday" | "expiry";
+
+/** One thing to find on a chart by clicking a price. */
+export interface MarkTask {
+  prompt: string;
+  /** The right answer: a [low, high] price band, or the name of one of the example's `zones`. */
+  zone: string | [number, number];
+  /** Name drawn on the band once it is revealed. */
+  label: string;
+  why: string;
+}
+
+export interface MarkOpts {
+  caption: string;
+  tasks: MarkTask[];
+  /** Real example: show candles up to and including this one of the example's marks (default: the last). */
+  uptoMark?: number;
+  /** Labels for the example's marked candles, in order. */
+  markLabels?: string[];
+  layers?: Layer[];
+  /** One line on what the rest of the day shows, given after "Show what happened next". */
+  after?: string;
+}
 
 export type Block =
   | { t: "p"; md: string }
@@ -208,7 +240,16 @@ export type Block =
   | { t: "explain"; id: string; prompt: string; model: string }
   | { t: "calc"; kind: CalcKind }
   | { t: "data"; table: DataTable; caption: string }
+  | { t: "mark"; ex?: string; fig?: FigSpec; opts: MarkOpts }
+  | { t: "screen"; spec: ScreenSpec }
   | { t: "cite"; items: { label: string; url: string }[] };
+
+/** A labelled sketch of a charting screen: numbered regions, explained underneath. */
+export interface ScreenSpec {
+  caption: string;
+  /** What each numbered region is and what it is for. */
+  parts: { n: number; name: string; what: string }[];
+}
 
 export interface Lesson {
   id: string;            // "1.2"
@@ -224,6 +265,10 @@ export interface Lesson {
 
 export interface Part {
   id: number;
+  /** Shown before the number for parts that sit outside the core ten ("Toolkit", "Deep dive"). */
+  tag?: string;
+  /** Where it fits, for parts read out of numeric order. */
+  after?: string;
   title: string;
   goal: string;
   lessons: Lesson[];
@@ -254,6 +299,13 @@ export const explain = (id: string, prompt: string, model: string): Block =>
   ({ t: "explain", id, prompt, model });
 export const calc = (kind: CalcKind): Block => ({ t: "calc", kind });
 export const data = (tbl: DataTable, caption: string): Block => ({ t: "data", table: tbl, caption });
+/** Click-the-price exercise on a real example day. */
+export const markDay = (ex: string, opts: MarkOpts): Block => ({ t: "mark", ex, opts });
+/** Click-the-price exercise on a drawn figure. */
+export const markFig = (spec: FigSpec, opts: MarkOpts): Block => ({ t: "mark", fig: spec, opts });
+export const screen = (spec: ScreenSpec): Block => ({ t: "screen", spec });
+export const partName = (part: Pick<Part, "id" | "tag">): string =>
+  part.tag ? `${part.tag} · Part ${part.id}` : `Part ${part.id}`;
 export const cite = (...items: [string, string][]): Block =>
   ({ t: "cite", items: items.map(([label, url]) => ({ label, url })) });
 

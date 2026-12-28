@@ -9,6 +9,7 @@ import type { Block, DataTable, NoteKind, Question } from "../../learn/types";
 import { useIndex } from "../../learn/data";
 import { DayExample, FigChart, Loading, MultiChart } from "./DayChart";
 import { CostCalc, CprCalc, ExpectancyCalc, SizeCalc } from "./Calculators";
+import { MarkExercise, ScreenSketch } from "./MarkExercise";
 import { nowIso, updateLearn, useLearn } from "../../lib/learnStore";
 import { recordAnswer } from "../../lib/learnProgress";
 
@@ -313,6 +314,8 @@ function BlockView({ b }: { b: Block }) {
       return b.kind === "cpr" ? <CprCalc /> : b.kind === "cost" ? <CostCalc />
         : b.kind === "size" ? <SizeCalc /> : <ExpectancyCalc />;
     case "data": return <DataBlock table={b.table} caption={b.caption} />;
+    case "mark": return <MarkExercise ex={b.ex} fig={b.fig} opts={b.opts} />;
+    case "screen": return <ScreenSketch spec={b.spec} />;
     case "cite":
       return (
         <div className="my-4 text-xs text-brand-mute">

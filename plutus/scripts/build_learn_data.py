@@ -5,7 +5,7 @@ Build the Learn portal's real-data files (frontend_v2/public/learn).
     python -m plutus.scripts.build_learn_data --raw <cache dir>
 
 ``--fetch`` downloads 60 days of 5-minute candles and 2 years of daily candles
-per symbol into the cache dir (skipping files already there). Yahoo only keeps
+per symbol, and for the Nifty 50, into the cache dir (skipping files already there). Yahoo only keeps
 about 60 days of 5-minute history, so the cache — and the generated JSON, which
 is committed — is what keeps the course's examples stable.
 """
@@ -41,6 +41,18 @@ def fetch(raw: Path) -> None:
                 continue
             res.value.to_csv(f)
             time.sleep(0.4)
+    # The index, for the market-context studies (plutus.learn.extra).
+    from plutus.learn.extra import INDEX_NAME, INDEX_TICKER
+
+    for period, interval in (("60d", "5m"), ("2y", "1d")):
+        f = raw / f"{INDEX_NAME}_{interval}.csv"
+        if f.exists():
+            continue
+        res = fetch_history(INDEX_TICKER, period=period, interval=interval)
+        if not res.ok:
+            print(f"FAIL {INDEX_NAME} {interval}: {res.error}", file=sys.stderr)
+            continue
+        res.value.to_csv(f)
 
 
 def main(argv=None) -> int:

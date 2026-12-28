@@ -1366,6 +1366,20 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
     replay_out.extend(_replay_row(d) for d in extra)
     rng2.shuffle(replay_out)
 
+    # --- deep-dive parts: the index, break anatomy, market context -------------
+    # Picked last, and never from a practice day, so every earlier id is unchanged.
+    from plutus.learn import extra as X
+
+    stock_dates = {d.date for d in days}
+    idx = {d.date: d for d in load_days(raw, X.INDEX_NAME) if d.date in stock_dates}
+    for d in idx.values():
+        by_key[d.key] = d
+    taken = set(ids)
+    more = X.pick_extra(days, idx, taken)
+    more.update(X.pick_index_examples(days, idx, taken | {e["day"] for e in more.values()}))
+    for key, e in more.items():
+        ex_out[key] = dict(e, day=day_id(e["day"]))
+
     multi = pick_multi(by_sym)
     (out / "days").mkdir(parents=True, exist_ok=True)
     (out / "multi").mkdir(parents=True, exist_ok=True)
@@ -1388,7 +1402,9 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
                     risk_rs=RISK_RS, min_rr=MIN_RR),
         scenarios=scen_out, replays=replay_out, examples=ex_out, multi=sorted(multi),
         study=study_width(days), tables={**study_claims(days), **study_confirm(days, trades),
-                    **study_traps(days, trades, day_of), **study_risk(trades, day_of)}, backtest=summarise_trades(trades),
+                    **study_traps(days, trades, day_of), **study_risk(trades, day_of),
+                    **X.study_breaks(days, idx), **X.study_context(days, trades, day_of, idx)},
+        backtest=summarise_trades(trades),
         patterns=pattern_stats(all_patterns),
     )
     (out / "index.json").write_text(json.dumps(index, separators=(",", ":")))

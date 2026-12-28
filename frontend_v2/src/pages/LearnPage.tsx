@@ -17,7 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { LESSONS, PARTS, QUESTIONS, lessonIndex, partOfLesson } from "../learn/content";
 import { GLOSSARY, SHEETS } from "../learn/content/reference";
-import type { Lesson, Part, Question } from "../learn/types";
+import { partName, type Lesson, type Part, type Question } from "../learn/types";
 import { Blocks, Md, Note, QuizCard } from "../components/learn/Blocks";
 import { CostCalc, CprCalc, ExpectancyCalc, SizeCalc } from "../components/learn/Calculators";
 import ScenarioTrainer from "../components/learn/ScenarioTrainer";
@@ -40,7 +40,7 @@ function nextStep(state: LearnState): { to: string; label: string } {
     const todo = part.lessons.find((l) => !state.lessons[l.id]);
     if (todo) return { to: `/learn/l/${todo.id}`, label: `Lesson ${todo.id} — ${todo.title}` };
     if (!checkpointPassed(state, part.id)) {
-      return { to: `/learn/check/${part.id}`, label: `Part ${part.id} checkpoint` };
+      return { to: `/learn/check/${part.id}`, label: `${partName(part)} checkpoint` };
     }
   }
   return { to: "/learn/replay", label: "Replay trainer — keep building your paper record" };
@@ -106,7 +106,7 @@ function Outline({ onNavigate }: { onNavigate?: () => void }) {
         return (
           <div key={part.id}>
             <div className="px-2.5 text-[10px] font-bold uppercase tracking-widest text-brand-mute flex justify-between">
-              <span>Part {part.id}</span>
+              <span>{partName(part)}</span>
               <span>{pr.passed ? "passed" : `${pr.done}/${pr.total}`}</span>
             </div>
             <div className="px-2.5 font-display font-semibold text-sm mb-1">{part.title}</div>
@@ -185,7 +185,7 @@ function Dashboard() {
             <Card key={part.id}>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-brand-mute">Part {part.id}</div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-brand-mute">{partName(part)}</div>
                   <div className="font-display font-semibold text-lg leading-tight">{part.title}</div>
                 </div>
                 <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ring-1 ${
@@ -196,6 +196,7 @@ function Dashboard() {
                 </span>
               </div>
               <p className="mt-1.5 text-sm text-brand-mute leading-relaxed">{part.goal}</p>
+              {part.after && <p className="mt-1 text-xs text-brand-mute italic">{part.after}</p>}
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {part.lessons.map((l) => (
                   <Link key={l.id} to={`/learn/l/${l.id}`} title={l.title}
@@ -225,6 +226,7 @@ function Dashboard() {
           <li>Scenario practice shows a real chart up to a decision candle and asks long, short or stay out. It is marked against the checklist — never against what the price did next.</li>
           <li>The replay trainer plays a real session one candle at a time and logs your trades to the paper journal, costs included.</li>
           <li>From Part 2, each checkpoint also gives a chart task for TradingView. Send the screenshot in chat for a review of your levels and reasoning.</li>
+          <li>Parts 11 to 13 were added after the core ten. They sit in the list where they are best read: the TradingView toolkit after Part 1, the two deep dives after Part 6.</li>
         </ul>
         {ix.data && (
           <p className="mt-3 text-xs text-brand-mute leading-relaxed">
@@ -316,7 +318,7 @@ function LessonView() {
   return (
     <article>
       <div className="text-[11px] font-bold uppercase tracking-widest text-brand-mute">
-        Part {part.id} · {part.title} · Lesson {lesson.id} · about {lesson.minutes} min
+        {partName(part)} · {part.title} · Lesson {lesson.id} · about {lesson.minutes} min
       </div>
       <h1 className="font-display text-3xl font-bold tracking-tight mt-1">{lesson.title}</h1>
       <p className="mt-2 text-brand-mute leading-relaxed">{lesson.summary}</p>
@@ -391,7 +393,7 @@ function CheckpointView() {
 
   return (
     <div>
-      <div className="text-[11px] font-bold uppercase tracking-widest text-brand-mute">Part {part.id} · checkpoint</div>
+      <div className="text-[11px] font-bold uppercase tracking-widest text-brand-mute">{partName(part)} · checkpoint</div>
       <h1 className="font-display text-3xl font-bold tracking-tight mt-1">{part.title}</h1>
       <p className="mt-2 text-brand-mute leading-relaxed">{part.checkpoint.intro}</p>
 
@@ -461,7 +463,7 @@ function CheckpointResult({ part, attempt, questions, answers, onRetry }: {
   const verdict = attemptVerdict(attempt);
   const revisit = lessonsToRevisit(attempt.missed, Object.fromEntries(questions.map((q) => [q.id, q.lesson])));
   const [copied, setCopied] = useState(false);
-  const nextPart = PARTS.find((p) => p.id === part.id + 1);
+  const nextPart = PARTS[PARTS.indexOf(part) + 1];
   const missed = questions.filter((q) => attempt.missed.includes(q.id));
   const headline = {
     pass: "Passed — move on.",
@@ -470,7 +472,7 @@ function CheckpointResult({ part, attempt, questions, answers, onRetry }: {
     redo: "Not yet. Work through this part again before retrying.",
   }[verdict];
   const summary = [
-    `Learn checkpoint — Part ${part.id}: ${part.title}`,
+    `Learn checkpoint — ${partName(part)}: ${part.title}`,
     `Score ${attempt.score}/${attempt.total} (${attempt.pct}%) — ${headline}`,
     ...missed.map((q) => `Missed [${q.id}]${q.critical ? " (must-know)" : ""}: ${q.q}\n  I chose: ${q.options[answers[q.id] ?? -1] ?? "—"}\n  Correct: ${q.options[q.answer]}`),
     ...(part.checkpoint.chartTask ? ["", "Chart task attached as a screenshot."] : []),
@@ -496,7 +498,7 @@ function CheckpointResult({ part, attempt, questions, answers, onRetry }: {
         )}
         <div className="mt-4 flex flex-wrap gap-2">
           {verdict === "pass" && nextPart && (
-            <Link to={`/learn/l/${nextPart.lessons[0]?.id}`} className={btnPrimary}>Start Part {nextPart.id}</Link>
+            <Link to={`/learn/l/${nextPart.lessons[0]?.id}`} className={btnPrimary}>Start {partName(nextPart)}</Link>
           )}
           {verdict === "pass" && !nextPart && <Link to="/learn/replay" className={btnPrimary}>Go to the replay trainer</Link>}
           <button type="button" className={verdict === "pass" ? btnGhost : btnPrimary} onClick={onRetry}>
