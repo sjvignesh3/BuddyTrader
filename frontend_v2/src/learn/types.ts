@@ -43,6 +43,28 @@ export interface MultiData {
   days: { date: string; lv: Levels; relation: Relation; width: WidthClass; c: RawCandle[] }[];
 }
 
+/** A daily chart as it stood the evening before `date` (plutus/learn/extra3.py). */
+export interface DailyData {
+  key: string;
+  sym: string;
+  /** The session this chart was the background for; the last candle is the day before it. */
+  date: string;
+  /** +1 last close above a rising 20-day average, −1 below a falling one, 0 neither. */
+  trend: number;
+  /** +1 the last two swing highs and lows are both higher, −1 both lower, 0 mixed. */
+  struct: number;
+  /** [date "YYYY-MM-DD", open, high, low, close, volume] */
+  c: RawCandle[];
+  sma: (number | null)[];
+  /** ATR(14) on each shown day, Wilder's smoothing (Lesson 15.5 examples only). */
+  atr?: (number | null)[];
+  hi20: number;
+  lo20: number;
+  /** The two most recent confirmed swing highs and swing lows. */
+  marks: { i: number; text: string; pos: "above" | "below" }[];
+  lines: { price: number; label: string; tone?: "note" | "stop" | "entry" | "target" }[];
+}
+
 export type SetupKind =
   | "tc_retest" | "cpr_break" | "r1_break" | "r1_reject" | "inside_cpr" | "extended";
 export type Grade = "A" | "B" | "C";
@@ -107,6 +129,10 @@ export interface ExampleRef {
   lines?: { price: number; label: string; tone?: "note" | "stop" | "entry" | "target" }[];
   /** What the course's own rules would have done on the same signal (mistake-clinic examples). */
   plan?: RuleTrade;
+  /** Gross R of the same trade under each way of managing it (Lesson 7.5 examples). */
+  ways?: Record<string, number>;
+  /** What waiting for the 15-minute close cost, in R (Part 18). */
+  cost?: number;
   /** Room at entry, in units of the stock's average daily range (Part 15 examples). */
   room?: { adr: number; used: number; proj: number; stop: number };
 }
@@ -133,6 +159,8 @@ export interface LearnIndex {
   replays: ReplayRef[];
   examples: Record<string, ExampleRef>;
   multi: string[];
+  /** Keys of the daily-chart files under /learn/daily. */
+  daily?: string[];
   study: { stock_days: number; stocks: number; fixed: StudyRow[]; own: StudyRow[] };
   /** Base-rate tables, ready to draw (plutus/learn/build.py study_claims). */
   tables: Record<string, { head: string[]; rows: (string | number)[][]; n: number;
@@ -182,7 +210,14 @@ export interface DayBlockOpts {
   showTrade?: boolean;
   /** Let the reader step through the rest of the day. */
   replay?: boolean;
+  /** Draw the session in 15-minute candles (three 5-minute candles each). */
+  tf?: 15;
+  /** Once the whole day is shown, list what each way of managing the trade returned. */
+  ways?: boolean;
 }
+
+/** What a daily chart draws on top of its candles. */
+export type DailyLayer = "sma" | "swings" | "range20" | "levels" | "atr";
 
 export interface Question {
   id: string;
@@ -213,7 +248,13 @@ export type DataTable = "study_fixed" | "study_own" | "backtest_grade" | "backte
   | "idx_daytype" | "idx_firsthour" | "firsthour" | "firsthour_pos" | "firsthour_break" | "opentype" | "weekday" | "expiry"
   | "adr_stocks" | "adr_day" | "adr_clock" | "adr_room" | "adr_target" | "adr_stop" | "stop_noise" | "candle_clock" | "adr_after"
   | "mis_chase" | "mis_stop" | "mis_time" | "mis_cost"
-  | "exec_stop" | "exec_limit" | "exec_open" | "exec_last" | "exec_exdiv" | "tax_example";
+  | "exec_stop" | "exec_limit" | "exec_open" | "exec_last" | "exec_exdiv" | "tax_example"
+  // Higher timeframes and managed trades (plutus/learn/extra3.py)
+  | "htf_trend_days" | "htf_trend_trades" | "htf_pdh" | "htf_break" | "htf_obstacle" | "htf_nearer"
+  | "htf_15m" | "htf_15close" | "htf_15pos" | "htf_agree" | "manage_path" | "manage_be" | "manage_inval" | "manage_inval_detail"
+  // ATR, contraction and expansion, range as confirmation (plutus/learn/extra4.py)
+  | "atr_basics" | "atr_persist" | "atr_contract" | "atr_next3" | "atr_dir" | "atr_trades" | "or_width"
+  | "rng_signal" | "rng_combo" | "rng_busy" | "rng_squeeze";
 
 /** One thing to find on a chart by clicking a price. */
 export interface MarkTask {
@@ -246,6 +287,7 @@ export type Block =
   | { t: "fig"; spec: FigSpec }
   | { t: "day"; ex: string; opts: DayBlockOpts }
   | { t: "multi"; ex: string; caption: string }
+  | { t: "daily"; ex: string; caption: string; show?: DailyLayer[] }
   | { t: "quiz"; q: Question }
   | { t: "reveal"; title: string; md: string }
   | { t: "explain"; id: string; prompt: string; model: string }
@@ -304,6 +346,7 @@ export const table = (head: string[], ...rows: string[][]): Block => ({ t: "tabl
 export const fig = (spec: FigSpec): Block => ({ t: "fig", spec });
 export const day = (ex: string, opts: DayBlockOpts): Block => ({ t: "day", ex, opts });
 export const multi = (ex: string, caption: string): Block => ({ t: "multi", ex, caption });
+export const daily = (ex: string, caption: string, show?: DailyLayer[]): Block => ({ t: "daily", ex, caption, show });
 export const quiz = (q: Question): Block => ({ t: "quiz", q });
 export const reveal = (title: string, md: string): Block => ({ t: "reveal", title, md });
 export const explain = (id: string, prompt: string, model: string): Block =>

@@ -6,8 +6,9 @@ import { LESSONS, PARTS, QUESTIONS } from "./index";
 import indexSource from "../../../public/learn/index.json?raw";
 
 interface DataIndex {
-  examples: Record<string, { marks?: unknown[]; zones?: Record<string, [number, number]> }>;
+  examples: Record<string, { marks?: unknown[]; zones?: Record<string, [number, number]>; ways?: Record<string, number> }>;
   multi: Record<string, unknown> | { id: string }[];
+  daily?: string[];
   tables: Record<string, unknown>;
 }
 const INDEX = JSON.parse(indexSource) as DataIndex;
@@ -54,7 +55,11 @@ describe("course content", () => {
   it("only points at example days, tables and click zones that exist in the built data", () => {
     for (const lesson of LESSONS) {
       for (const b of lesson.blocks) {
-        if (b.t === "day") expect(INDEX.examples[b.ex], `${lesson.id} day ${b.ex}`).toBeDefined();
+        if (b.t === "day") {
+          expect(INDEX.examples[b.ex], `${lesson.id} day ${b.ex}`).toBeDefined();
+          if (b.opts.ways) expect(INDEX.examples[b.ex]?.ways, `${lesson.id} ways ${b.ex}`).toBeDefined();
+        }
+        if (b.t === "daily") expect(INDEX.daily ?? [], `${lesson.id} daily ${b.ex}`).toContain(b.ex);
         // Study, pattern and backtest tables are assembled by the page from other keys of the index.
         if (b.t === "data" && !/^(study_|patterns$|backtest_)/.test(b.table)) {
           expect(INDEX.tables[b.table], `${lesson.id} table ${b.table}`).toBeDefined();
@@ -81,7 +86,7 @@ describe("course content", () => {
   });
 
   it("keeps the added parts in their reading order", () => {
-    expect(PARTS.map((p) => p.id)).toEqual([1, 11, 2, 3, 4, 5, 6, 12, 13, 15, 7, 16, 8, 14, 9, 17, 10]);
+    expect(PARTS.map((p) => p.id)).toEqual([1, 11, 2, 3, 4, 5, 6, 12, 13, 18, 15, 7, 16, 8, 14, 9, 17, 10]);
   });
 
   it("gives each part a checkpoint with at least one must-know question", () => {

@@ -226,7 +226,7 @@ function Dashboard() {
           <li>Scenario practice shows a real chart up to a decision candle and asks long, short or stay out. It is marked against the checklist — never against what the price did next.</li>
           <li>The replay trainer plays a real session one candle at a time and logs your trades to the paper journal, costs included.</li>
           <li>From Part 2, each checkpoint also gives a chart task for TradingView. Send the screenshot in chat for a review of your levels and reasoning.</li>
-          <li>Parts 11 to 17 were added after the core ten. They sit in the list where they are best read: the TradingView toolkit after Part 1; the deep dives on fake breakouts, market context and volatility after Part 6; execution after Part 7; the mistake clinic after Part 8; tax and records after Part 9.</li>
+          <li>Parts 11 to 18 were added after the core ten. They sit in the list where they are best read: the TradingView toolkit after Part 1; the deep dives on fake breakouts, market context, higher timeframes and volatility after Part 6; execution after Part 7; the mistake clinic after Part 8; tax and records after Part 9.</li>
         </ul>
         {ix.data && (
           <p className="mt-3 text-xs text-brand-mute leading-relaxed">

@@ -7,7 +7,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Block, DataTable, NoteKind, Question } from "../../learn/types";
 import { useIndex } from "../../learn/data";
-import { DayExample, FigChart, Loading, MultiChart } from "./DayChart";
+import { DailyChart, DayExample, FigChart, Loading, MultiChart } from "./DayChart";
 import { CostCalc, CprCalc, ExpectancyCalc, RoomCalc, SizeCalc } from "./Calculators";
 import { MarkExercise, ScreenSketch } from "./MarkExercise";
 import { nowIso, updateLearn, useLearn } from "../../lib/learnStore";
@@ -307,6 +307,7 @@ function BlockView({ b }: { b: Block }) {
     case "fig": return <FigChart spec={b.spec} />;
     case "day": return <DayExample ex={b.ex} opts={b.opts} />;
     case "multi": return <MultiChart ex={b.ex} caption={b.caption} />;
+    case "daily": return <DailyChart ex={b.ex} caption={b.caption} show={b.show} />;
     case "quiz": return <QuizCard q={b.q} />;
     case "reveal": return <Reveal title={b.title} md={b.md} />;
     case "explain": return <Explain id={b.id} prompt={b.prompt} model={b.model} />;

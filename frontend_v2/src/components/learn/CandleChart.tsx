@@ -41,12 +41,15 @@ const PAD_R = 92;
 const PAD_T = 16;
 const PAD_B = 22;
 const VOL_H = 52;
+const PANEL_H = 60;
 
 export default function CandleChart({
   candles, total, lines = [], bands = [], series = [], marks = [], splits = [],
   highlight = [], dimBefore = 0, volume = false, height = 340, onPick, pickLabel,
-  xLabels, inset = 0, room = 0,
+  xLabels, inset = 0, room = 0, panel,
 }: {
+  /** A second line drawn in its own strip under the chart, one value per candle (ATR). */
+  panel?: { values: (number | null)[]; label: string; tone?: Tone };
   candles: ChartCandle[];
   /** Empty slots on each side — centres a short drawn figure. */
   inset?: number;
@@ -76,7 +79,7 @@ export default function CandleChart({
   const slots = Math.max(total ?? candles.length, candles.length, 1) + 2 * inset;
   const plotW = W - PAD_L - PAD_R;
   const volH = volume ? VOL_H : 0;
-  const plotH = height - PAD_T - PAD_B - (volume ? volH + 8 : 0);
+  const plotH = height - PAD_T - PAD_B - (volume ? volH + 8 : 0) - (panel ? PANEL_H + 8 : 0);
   const cw = plotW / slots;
 
   const geo = useMemo(() => {
@@ -109,6 +112,11 @@ export default function CandleChart({
   const bodyW = Math.min(34, Math.max(1.4, cw * 0.62));
   const maxVol = volume ? Math.max(1, ...candles.map((c) => c.v ?? 0)) : 1;
   const volTop = PAD_T + plotH + 8;
+  const panelTop = volTop + (volume ? volH + 8 : 0);
+  const panelNums = (panel?.values ?? []).filter((v): v is number => v != null);
+  const panelLo = panelNums.length ? Math.min(...panelNums) : 0;
+  const panelHi = panelNums.length ? Math.max(...panelNums) : 1;
+  const panelY = (v: number) => panelTop + 6 + ((panelHi - v) / Math.max(panelHi - panelLo, 1e-9)) * (PANEL_H - 12);
 
   const visibleLines = lines.filter((l) => l.price >= yMin && l.price <= yMax);
   const above = lines.filter((l) => l.price > yMax).sort((a, b) => a.price - b.price);
@@ -269,6 +277,16 @@ export default function CandleChart({
           );
         })}
 
+        {panel && panelNums.length > 1 && (
+          <g>
+            <rect x={PAD_L} y={panelTop} width={plotW} height={PANEL_H} fill="#8b8574" opacity="0.06" />
+            <path fill="none" stroke={TONE[panel.tone ?? "ema"]} strokeWidth="1.6"
+                  d={panel.values.map((v, i) => (v == null ? "" : `${panel.values[i - 1] == null ? "M" : "L"}${x(i).toFixed(1)},${panelY(v).toFixed(1)}`)).join(" ")} />
+            <text x={PAD_L + 5} y={panelTop + 12} fontSize="10" fontWeight="600" fill={TONE[panel.tone ?? "ema"]}>{panel.label}</text>
+            <text x={W - PAD_R + 6} y={panelTop + 10} fontSize="10" fill="#8b8574">{fmtPx(panelHi)}</text>
+            <text x={W - PAD_R + 6} y={panelTop + PANEL_H - 2} fontSize="10" fill="#8b8574">{fmtPx(panelLo)}</text>
+          </g>
+        )}
         {xLabels?.map((l) => (
           <text key={`x${l.i}`} x={x(l.i)} y={height - 7} fontSize="10" fill="#8b8574" textAnchor="middle">{l.text}</text>
         ))}

@@ -1389,9 +1389,30 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
     for key, e in X2.pick_clinic(days, trades, day_of, adr, set(ids)).items():
         ex_out[key] = dict(e, day=day_id(e["day"]))
 
+    # --- Part 18 (higher timeframes) and Lesson 7.5 (managed trades) -----------
+    from plutus.learn import extra3 as X3
+
+    dctx, dframes = X3.daily_context(raw, list(by_sym))
+    hx, daily_out = X3.pick_htf(days, trades, day_of, dctx, dframes, set(ids))
+    for key, e in hx.items():
+        ex_out[key] = dict(e, day=day_id(e["day"]))
+    for key, e in X3.pick_managed(trades, day_of, set(ids)).items():
+        ex_out[key] = dict(e, day=day_id(e["day"]))
+    from plutus.learn import extra4 as X4
+    atr_tables, atr_ev = X4.study_atr(days, trades, day_of, dctx, dframes, adr)
+    ax, atr_daily = X4.pick_atr(days, trades, day_of, dctx, dframes, atr_ev, set(ids))
+    for key, e in ax.items():
+        ex_out[key] = dict(e, day=day_id(e["day"]))
+    daily_out.update(atr_daily)
+
     multi = pick_multi(by_sym)
     (out / "days").mkdir(parents=True, exist_ok=True)
     (out / "multi").mkdir(parents=True, exist_ok=True)
+    (out / "daily").mkdir(parents=True, exist_ok=True)
+    for f in (out / "daily").glob("*.json"):
+        f.unlink()
+    for key, payload in daily_out.items():
+        (out / "daily" / f"{key}.json").write_text(json.dumps(payload, separators=(",", ":")))
     for f in list((out / "days").glob("*.json")) + list((out / "multi").glob("*.json")):
         f.unlink()
     for key, win in multi.items():
@@ -1409,12 +1430,14 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
         source=dict(provider="Yahoo Finance via yfinance", stocks=len(by_sym),
                     first=dates[0], last=dates[-1], stock_days=len(days),
                     risk_rs=RISK_RS, min_rr=MIN_RR),
-        scenarios=scen_out, replays=replay_out, examples=ex_out, multi=sorted(multi),
+        scenarios=scen_out, replays=replay_out, examples=ex_out, multi=sorted(multi), daily=sorted(daily_out),
         study=study_width(days), tables={**study_claims(days), **study_confirm(days, trades),
                     **study_traps(days, trades, day_of), **study_risk(trades, day_of),
                     **X.study_breaks(days, idx), **X.study_context(days, trades, day_of, idx),
                     **X2.study_room(days, trades, day_of, adr), **X2.study_mistakes(days, trades, day_of),
-                    **X2.study_execution(days, trades, day_of, exdiv), **X2.tax_example(trades)},
+                    **X2.study_execution(days, trades, day_of, exdiv), **X2.tax_example(trades),
+                    **X3.study_htf(days, trades, day_of, dctx), **X3.study_manage(trades, day_of),
+                    **atr_tables, **X4.study_range(days, trades, day_of)},
         backtest=summarise_trades(trades),
         patterns=pattern_stats(all_patterns),
     )

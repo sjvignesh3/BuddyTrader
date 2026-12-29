@@ -1,14 +1,15 @@
 // -----------------------------------------------------------------------------
 // Real-data charts for the Learn portal: one trading day with its CPR levels
-// (DayChart), a four-day CPR sequence (MultiChart), a drawn teaching figure
-// (FigChart) and the lesson block that loads a named example (DayExample).
+// (DayChart), a four-day CPR sequence (MultiChart), sixty daily candles
+// (DailyChart), a drawn teaching figure (FigChart) and the lesson block that
+// loads a named example (DayExample).
 // -----------------------------------------------------------------------------
 import { useEffect, useMemo, useState } from "react";
 import CandleChart, {
   fmtPx, type ChartBand, type ChartCandle, type ChartLine, type ChartMark, type ChartSeries,
 } from "./CandleChart";
-import { useDay, useIndex, useMulti } from "../../learn/data";
-import type { DayBlockOpts, DayData, FigSpec, Layer, RawCandle, RuleTrade } from "../../learn/types";
+import { useDaily, useDay, useIndex, useMulti } from "../../learn/data";
+import type { DailyLayer, DayBlockOpts, DayData, FigSpec, Layer, RawCandle, RuleTrade } from "../../learn/types";
 import { RELATION_LABEL, ZONE_LABEL, side, zone } from "../../lib/learnCpr";
 
 const toCandle = (r: RawCandle): ChartCandle => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: r[5] });
@@ -35,7 +36,7 @@ export function ruleOverlay(t: RuleTrade, showExit: boolean): TradeOverlay {
 
 export function DayChart({
   day, upto, layers = DEFAULT_LAYERS, noPrev = false, marks = [], trade, extraLines = [], extraBands = [],
-  height = 360, onPick, pickLabel, room,
+  height = 360, onPick, pickLabel, room, group = 1,
 }: {
   day: DayData;
   /** Reveal only the first N candles of the day. */
@@ -51,10 +52,29 @@ export function DayChart({
   onPick?: (price: number, todayIndex: number) => void;
   pickLabel?: string;
   room?: number;
+  /** 5-minute candles per drawn candle: 3 draws the session in 15-minute candles. */
+  group?: number;
 }) {
   const built = useMemo(() => {
-    const prev = noPrev ? [] : day.p.map(toCandle);
-    const shown = day.c.slice(0, upto ?? day.c.length).map(toCandle);
+    const g = Math.max(1, group);
+    // Several 5-minute candles into one; the last one may still be forming.
+    const agg = (rows: ChartCandle[]): ChartCandle[] => {
+      if (g === 1) return rows;
+      const out: ChartCandle[] = [];
+      for (let k = 0; k < rows.length; k += g) {
+        const part = rows.slice(k, k + g);
+        out.push({
+          t: part[0]!.t, o: part[0]!.o, c: part[part.length - 1]!.c,
+          h: Math.max(...part.map((r) => r.h)), l: Math.min(...part.map((r) => r.l)),
+          v: part.reduce((a, r) => a + (r.v ?? 0), 0),
+        });
+      }
+      return out;
+    };
+    const at = (i: number) => Math.floor(i / g);
+    const count = Math.min(upto ?? day.c.length, day.c.length);
+    const prev = noPrev ? [] : agg(day.p.map(toCandle));
+    const shown = agg(day.c.slice(0, count).map(toCandle));
     const off = prev.length;
     const has = (l: Layer) => layers.includes(l);
     const lv = day.lv;
@@ -93,20 +113,24 @@ export function DayChart({
       lines.push({ price: lv.h3, label: "Cam R3", tone: "note", dash: true, x0: off },
                  { price: lv.l3, label: "Cam S3", tone: "note", dash: true, x0: off });
     }
-    const pad = (xs: number[]): (number | null)[] => [...Array(off).fill(null), ...xs.slice(0, shown.length)];
+    // A running value (VWAP, EMA) is read at the last 5-minute candle of each drawn candle.
+    const pad = (xs: number[]): (number | null)[] => [
+      ...Array(off).fill(null),
+      ...shown.map((_, k) => xs[Math.min(k * g + g - 1, count - 1)] ?? null),
+    ];
     const series: ChartSeries[] = [];
     if (has("vwap")) series.push({ values: pad(day.vwap), tone: "vwap", label: "VWAP" });
     if (has("ema")) series.push({ values: pad(day.ema), tone: "ema", label: "20 EMA" });
 
-    const allMarks: ChartMark[] = marks.map((m) => ({ ...m, i: m.i + off }));
+    const allMarks: ChartMark[] = marks.map((m) => ({ ...m, i: at(m.i) + off }));
     if (trade) {
-      lines.push({ price: trade.entry, label: "Entry", tone: "entry", pin: true, x0: off + trade.i },
-                 { price: trade.stop, label: "Stop", tone: "stop", pin: true, x0: off + trade.i },
-                 { price: trade.target, label: "Target", tone: "target", pin: true, x0: off + trade.i });
-      allMarks.push({ i: off + trade.i, text: trade.dir > 0 ? "Long entry" : "Short entry",
+      lines.push({ price: trade.entry, label: "Entry", tone: "entry", pin: true, x0: off + at(trade.i) },
+                 { price: trade.stop, label: "Stop", tone: "stop", pin: true, x0: off + at(trade.i) },
+                 { price: trade.target, label: "Target", tone: "target", pin: true, x0: off + at(trade.i) });
+      allMarks.push({ i: off + at(trade.i), text: trade.dir > 0 ? "Long entry" : "Short entry",
                       pos: trade.dir > 0 ? "below" : "above", tone: "entry" });
       if (trade.exit) {
-        allMarks.push({ i: off + trade.exit.i, text: trade.exit.label,
+        allMarks.push({ i: off + at(trade.exit.i), text: trade.exit.label,
                         pos: trade.dir > 0 ? "above" : "below",
                         tone: trade.exit.label.startsWith("Stopped") ? "stop" : "target" });
       }
@@ -117,19 +141,20 @@ export function DayChart({
     const xLabels = [] as { i: number; text: string }[];
     for (const want of ["11:00", "13:00", "15:00"]) {
       const k = day.c.findIndex((r) => r[0] === want);
-      if (k >= 0) xLabels.push({ i: off + k, text: want });
+      if (k >= 0) xLabels.push({ i: off + at(k), text: want });
     }
-    return { candles: [...prev, ...shown], off, lines, bands, series, marks: allMarks, xLabels };
-  }, [day, upto, layers, noPrev, marks, trade, extraLines, extraBands]);
+    return { candles: [...prev, ...shown], off, lines, bands, series, marks: allMarks, xLabels,
+             slots: off + Math.ceil(day.c.length / g) };
+  }, [day, upto, layers, noPrev, marks, trade, extraLines, extraBands, group]);
 
   return (
     <CandleChart
-      candles={built.candles} total={built.off + day.c.length}
+      candles={built.candles} total={built.slots}
       lines={built.lines} bands={built.bands} series={built.series} marks={built.marks}
       splits={built.off ? [{ at: built.off, label: "09:15 today" }] : []}
       dimBefore={built.off} volume={layers.includes("volume")} height={height}
       xLabels={built.xLabels}
-      onPick={onPick ? (price, i) => onPick(price, i - built.off) : undefined}
+      onPick={onPick ? (price, i) => onPick(price, (i - built.off) * Math.max(1, group)) : undefined}
       pickLabel={pickLabel} room={room}
     />
   );
@@ -238,24 +263,38 @@ export function DayExample({ ex, opts }: { ex: string; opts: DayBlockOpts }) {
   const lastShown = day.data.c[Math.max(0, n - 1)];
   // Marks that sit close together take alternate sides of the candles, so their labels do not overlap.
   const shownMarks = (ref.marks ?? []).filter((i) => i < n);
+  const trade = opts.showTrade && ref.trade && ref.trade.i < n
+    ? ruleOverlay(ref.trade, (ref.trade.out?.exit_i ?? 999) < n) : undefined;
+  // The entry label sits below a long and above a short; the exit label takes the other side.
+  const entrySide: "above" | "below" = (trade?.dir ?? 1) > 0 ? "below" : "above";
+  const other = (s: "above" | "below") => (s === "above" ? "below" : "above");
   const sides: ("above" | "below")[] = [];
   shownMarks.forEach((i, k) => {
     const prev = sides[k - 1];
-    sides.push(prev === "above" && i - shownMarks[k - 1]! <= 14 ? "below" : "above");
+    const crowded = k > 0 && i - shownMarks[k - 1]! <= 14;
+    let side: "above" | "below" = prev === "above" && crowded ? "below" : "above";
+    // Just after the entry, or next to the exit, a mark keeps clear of that label, unless that would put it on its neighbour.
+    const want = trade && i > trade.i && i - trade.i <= 12 ? other(entrySide)
+      : trade?.exit && Math.abs(i - trade.exit.i) <= 12 ? entrySide : null;
+    if (want && !(crowded && prev === want && (opts.markLabels?.[k - 1] ?? "Here") !== "")) side = want;
+    sides.push(side);
   });
   const marks: ChartMark[] = shownMarks
     .map((i, k): ChartMark => ({ i, text: opts.markLabels?.[k] ?? "Here", pos: sides[k]!, tone: "note" }))
     // An empty label hides that mark (the trade overlay already shows the entry and the exit).
     .filter((m) => m.text !== "");
-  const trade = opts.showTrade && ref.trade && ref.trade.i < n
-    ? ruleOverlay(ref.trade, (ref.trade.out?.exit_i ?? 999) < n) : undefined;
 
   return (
-    <ChartFrame caption={<><span className="font-semibold text-brand-text">Real data.</span> {opts.caption}</>}>
+    <ChartFrame caption={<><span className="font-semibold text-brand-text">
+      Real data{opts.tf === 15 ? " · 15-minute candles" : ""}.</span> {opts.caption}</>}>
       <Legend layers={layers} />
       <DayChart day={day.data} upto={n} layers={layers} noPrev={opts.noPrev} marks={marks} trade={trade}
+                group={opts.tf === 15 ? 3 : 1}
                 extraLines={trade ? (ref.lines ?? []).map((l) => ({ price: l.price, label: l.label, tone: l.tone ?? "note", dash: true, pin: true })) : []} />
       <div className="mt-2"><DayFacts day={day.data} at={lastShown?.[4]} /></div>
+      {opts.ways && ref.ways && (n >= full
+        ? <WaysTable ways={ref.ways} />
+        : <p className="mt-2 text-xs text-brand-mute">Step to the end of the day to see what each way of managing this trade returned.</p>)}
       {(opts.replay || start < full) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <StepBtn onClick={() => setShown(Math.min(full, n + 1))} disabled={n >= full}>Next candle</StepBtn>
@@ -285,6 +324,158 @@ export function StepBtn({ children, onClick, disabled, primary = false }: {
                           : "bg-brand-panel text-brand-text ring-brand-border hover:bg-brand-soft"}`}>
       {children}
     </button>
+  );
+}
+
+const WAYS: [string, string][] = [
+  ["plan", "As planned: stop and target, nothing moved"],
+  ["be", "Stop moved to the entry price once +1R was reached"],
+  ["half", "Half sold at +1R, stop to entry on the rest"],
+  ["trail", "After +1R, stop trailed behind each candle; no target"],
+  ["run", "No target: original stop, held to 15:10"],
+  ["inval", "Early exit on a 5-minute close back through the level"],
+];
+
+/** One real trade, and what each way of managing it would have returned (before costs). */
+function WaysTable({ ways }: { ways: Record<string, number> }) {
+  const fmt = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(2)}R`;
+  return (
+    <table className="mt-3 w-full text-xs">
+      <thead>
+        <tr className="text-left text-brand-mute">
+          <th className="font-semibold py-1 pr-2">This trade, managed each way</th>
+          <th className="font-semibold py-1 text-right">Result, before costs</th>
+        </tr>
+      </thead>
+      <tbody>
+        {WAYS.filter(([k]) => ways[k] !== undefined).map(([k, label]) => (
+          <tr key={k} className="border-t border-brand-border">
+            <td className={`py-1 pr-2 ${k === "plan" ? "font-semibold text-brand-text" : ""}`}>{label}</td>
+            <td className={`py-1 text-right tabular-nums font-semibold ${ways[k]! > 0 ? "text-teal-700" : ways[k]! < 0 ? "text-rose-700" : "text-brand-mute"}`}>
+              {fmt(ways[k]!)}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const shortDate = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+const longDate = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const TREND_WORD: Record<number, string> = {
+  1: "last close above a rising 20-day average",
+  0: "neither clearly up nor down",
+  [-1]: "last close below a falling 20-day average",
+};
+const STRUCT_WORD: Record<number, string> = {
+  1: "higher swing highs and higher swing lows",
+  0: "mixed",
+  [-1]: "lower swing highs and lower swing lows",
+};
+
+/** Sixty daily candles as they stood the evening before a session — the higher-timeframe view. */
+export function DailyChart({ ex, caption, show = ["sma", "swings"] }: { ex: string; caption: string; show?: DailyLayer[] }) {
+  const m = useDaily(ex);
+  const built = useMemo(() => {
+    if (!m.data) return null;
+    const d = m.data;
+    const candles: ChartCandle[] = d.c.map(toCandle);
+    const n = candles.length;
+    const lines: ChartLine[] = [];
+    if (show.includes("range20")) {
+      lines.push({ price: d.hi20, label: "20d high", tone: "res", dash: true, x0: Math.max(0, n - 20) },
+                 { price: d.lo20, label: "20d low", tone: "sup", dash: true, x0: Math.max(0, n - 20) });
+    }
+    if (show.includes("levels")) {
+      d.lines.forEach((l) => lines.push({ price: l.price, label: l.label, tone: l.tone ?? "note", dash: true, x0: Math.max(0, n - 8) }));
+    }
+    const series: ChartSeries[] = show.includes("sma") ? [{ values: d.sma, tone: "ema", label: "20-day average" }] : [];
+    // Short labels on the chart (swings can sit a few candles apart); their prices go in the facts below.
+    const marks: ChartMark[] = show.includes("swings")
+      ? d.marks.map((mk) => ({ ...mk, text: mk.text === "Swing high" ? "High" : mk.text === "Swing low" ? "Low" : mk.text,
+                               tone: "note" as const }))
+      : [];
+    const swing = (pos: "above" | "below") => d.marks.filter((mk) => mk.pos === pos && mk.text.startsWith("Swing")).map((mk) => {
+      const row = d.c[mk.i];
+      return row ? `${fmtPx(pos === "above" ? row[2] : row[3])} (${shortDate(row[0])})` : "";
+    }).filter(Boolean).join(", then ");
+    const xLabels: { i: number; text: string }[] = [];
+    d.c.forEach((r, i) => {
+      if (i > 0 && r[0].slice(5, 7) !== d.c[i - 1]![0].slice(5, 7)) xLabels.push({ i, text: MONTHS[Number(r[0].slice(5, 7)) - 1]! });
+    });
+    const atrNow = d.atr?.[n - 1] ?? null;
+    return { candles, lines, series, marks, xLabels, last: d.c[n - 1]?.[0] ?? d.date, atrNow,
+             lastRange: n ? candles[n - 1]!.h - candles[n - 1]!.l : 0,
+             highs: swing("above"), lows: swing("below") };
+  }, [m.data, show]);
+  if (m.error || !m.data || !built) return <Loading error={m.error} />;
+  const d = m.data;
+  return (
+    <ChartFrame caption={<><span className="font-semibold text-brand-text">
+      Real data · {d.sym} · daily candles to {longDate(built.last)}.</span> {caption}</>}>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-brand-mute mb-1">
+        {show.includes("sma") && (
+          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 rounded" style={{ background: "#0284c7" }} />20-day average of closes</span>
+        )}
+        {show.includes("swings") && built.highs && <span>High / Low = a confirmed swing high or swing low</span>}
+        <span>One candle = one trading day</span>
+      </div>
+      <CandleChart candles={built.candles} lines={built.lines} series={built.series} marks={built.marks}
+                   xLabels={built.xLabels} volume height={show.includes("atr") && d.atr ? 408 : 340}
+                   panel={show.includes("atr") && d.atr ? { values: d.atr, label: "ATR(14)", tone: "wk" } : undefined} />
+      <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2 text-xs">
+        {show.includes("atr") && built.atrNow != null && (
+          <>
+            <div className="flex gap-2 min-w-0">
+              <dt className="text-brand-mute shrink-0 w-[9.5rem]">ATR(14), last day</dt>
+              <dd className="font-medium text-brand-text min-w-0">{fmtPx(built.atrNow)}</dd>
+            </div>
+            <div className="flex gap-2 min-w-0">
+              <dt className="text-brand-mute shrink-0 w-[9.5rem]">Last day's range</dt>
+              <dd className="font-medium text-brand-text min-w-0">
+                {fmtPx(built.lastRange)} ({Math.round((built.lastRange / built.atrNow) * 100)}% of ATR)
+              </dd>
+            </div>
+          </>
+        )}
+        {show.includes("sma") && (
+          <>
+        <div className="flex gap-2 min-w-0">
+          <dt className="text-brand-mute shrink-0 w-[9.5rem]">20-day average rule</dt>
+          <dd className="font-medium text-brand-text min-w-0">{TREND_WORD[d.trend]}</dd>
+        </div>
+        <div className="flex gap-2 min-w-0">
+          <dt className="text-brand-mute shrink-0 w-[9.5rem]">Swing structure</dt>
+          <dd className="font-medium text-brand-text min-w-0">{STRUCT_WORD[d.struct]}</dd>
+        </div>
+          </>
+        )}
+        {show.includes("swings") && built.highs && (
+          <div className="flex gap-2 min-w-0">
+            <dt className="text-brand-mute shrink-0 w-[9.5rem]">Last two swing highs</dt>
+            <dd className="font-medium text-brand-text min-w-0">{built.highs}</dd>
+          </div>
+        )}
+        {show.includes("swings") && built.lows && (
+          <div className="flex gap-2 min-w-0">
+            <dt className="text-brand-mute shrink-0 w-[9.5rem]">Last two swing lows</dt>
+            <dd className="font-medium text-brand-text min-w-0">{built.lows}</dd>
+          </div>
+        )}
+        {(show.includes("sma") || show.includes("range20")) && (
+        <div className="flex gap-2 min-w-0">
+          <dt className="text-brand-mute shrink-0 w-[9.5rem]">20-day high / low</dt>
+          <dd className="font-medium text-brand-text min-w-0">{fmtPx(d.hi20)} / {fmtPx(d.lo20)}</dd>
+        </div>
+        )}
+        <div className="flex gap-2 min-w-0">
+          <dt className="text-brand-mute shrink-0 w-[9.5rem]">The next session</dt>
+          <dd className="font-medium text-brand-text min-w-0">{longDate(d.date)}</dd>
+        </div>
+      </dl>
+    </ChartFrame>
   );
 }
 

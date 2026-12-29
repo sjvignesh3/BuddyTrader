@@ -3,7 +3,7 @@
 // One in-memory promise per file; nothing here touches the Plutus API.
 // -----------------------------------------------------------------------------
 import { useEffect, useState } from "react";
-import type { DayData, LearnIndex, MultiData } from "./types";
+import type { DailyData, DayData, LearnIndex, MultiData } from "./types";
 
 const cache = new Map<string, Promise<unknown>>();
 
@@ -23,6 +23,7 @@ function load<T>(path: string): Promise<T> {
 export const loadIndex = () => load<LearnIndex>("index.json");
 export const loadDay = (id: string) => load<DayData>(`days/${id}.json`);
 export const loadMulti = (key: string) => load<MultiData>(`multi/${key}.json`);
+export const loadDaily = (key: string) => load<DailyData>(`daily/${key}.json`);
 
 export interface Loaded<T> { data: T | null; error: string | null }
 
@@ -44,3 +45,4 @@ function useLoad<T>(key: string | null, fn: () => Promise<T>): Loaded<T> {
 export const useIndex = () => useLoad("index", loadIndex);
 export const useDay = (id: string | null) => useLoad(id, () => loadDay(id as string));
 export const useMulti = (key: string | null) => useLoad(key ? `m:${key}` : null, () => loadMulti(key as string));
+export const useDaily = (key: string | null) => useLoad(key ? `d:${key}` : null, () => loadDaily(key as string));

@@ -1,5 +1,5 @@
 // -----------------------------------------------------------------------------
-// The course: the ten core parts plus seven added ones (11, 16 and 17 toolkits; 12, 13 and 15 deep dives; 14 clinic),
+// The course: the ten core parts plus eight added ones (11, 16 and 17 toolkits; 12, 13, 18 and 15 deep dives; 14 clinic),
 // in reading order,
 // plus lookups the pages need.
 // -----------------------------------------------------------------------------
@@ -21,9 +21,10 @@ import { part14 } from "./part14";
 import { part15 } from "./part15";
 import { part16 } from "./part16";
 import { part17 } from "./part17";
+import { part18 } from "./part18";
 
 export const PARTS: Part[] = [
-  part1, part11, part2, part3, part4, part5, part6, part12, part13, part15, part7, part16, part8, part14, part9, part17,
+  part1, part11, part2, part3, part4, part5, part6, part12, part13, part18, part15, part7, part16, part8, part14, part9, part17,
   part10,
 ];
 
