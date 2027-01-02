@@ -42,12 +42,14 @@ export interface IntradaySettings {
   dailyLossR: number;
   weeklyLossR: number;
   monthlyLossR: number;
+  /** How many stocks the board's shortlist holds. */
+  shortlist: number;
   rates: CostRates;
 }
 
 export const DEFAULT_SETTINGS: IntradaySettings = {
   capital: 30000, riskRs: 150, leverage: 5, narrowBelow: 0.1,
-  stopFloorPct: 0.2, adrFloorPct: 10, maxTradesPerDay: 2, dailyLossR: 2, weeklyLossR: 5, monthlyLossR: 10,
+  stopFloorPct: 0.2, adrFloorPct: 10, maxTradesPerDay: 2, dailyLossR: 2, weeklyLossR: 5, monthlyLossR: 10, shortlist: 6,
   rates: DEFAULT_RATES,
 };
 

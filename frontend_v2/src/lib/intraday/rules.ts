@@ -304,6 +304,40 @@ export function ruleState(rule: GradeRule, checks: Checks): RuleState {
   return open ? "open" : "pass";
 }
 
+export interface Requirement {
+  /** One check, or a group where any one is enough. */
+  ids: CheckId[];
+  state: Tri;
+}
+
+export interface RuleProgress {
+  grade: Grade;
+  state: RuleState;
+  total: number;
+  pass: number;
+  open: number;
+  fail: number;
+  items: Requirement[];
+}
+
+/** How far a set of checks is towards one grade: what has passed, what is open, what has failed. */
+export function ruleProgress(rule: GradeRule, checks: Checks): RuleProgress {
+  const items: Requirement[] = [
+    ...rule.all.map((id) => ({ ids: [id], state: checks[id] })),
+    ...rule.any.map((group) => ({
+      ids: group,
+      state: group.some((id) => checks[id] === true) ? true : group.every((id) => checks[id] === false) ? false : null,
+    })),
+  ];
+  return {
+    grade: rule.grade, state: ruleState(rule, checks), total: items.length,
+    pass: items.filter((i) => i.state === true).length,
+    open: items.filter((i) => i.state == null).length,
+    fail: items.filter((i) => i.state === false).length,
+    items,
+  };
+}
+
 export function gradeOf(checks: Checks): GradeResult {
   let confirmed: Grade = "C";
   let possible: Grade = "C";

@@ -5,9 +5,13 @@ import { describe, expect, it } from "vitest";
 import bhav0101 from "./__fixtures__/bhav_01012027.csv?raw";
 import bhav3112 from "./__fixtures__/bhav_31122026.csv?raw";
 import { DEFAULT_RATES, roundTripCost } from "../learnCpr";
+import { BhavError, bhavFileName, bhavFileUrl, fetchBhavcopy, lastTradingDay } from "./bhavApi";
 import { parseBhavcopy } from "./bhavcopy";
-import { buildBoard, byGrade, needsHistory, rowFor, sessionOf, topCard } from "./board";
-import { DEFAULT_SETTINGS } from "./engine";
+import { buildBoard, needsHistory, rowFor, sessionOf } from "./board";
+import { DEFAULT_SETTINGS, namedLevels } from "./engine";
+import { mapRange, placeLevels, priceAt, spread, yOf } from "./levelMap";
+import { CHECK_ORDER, GRADE_RULES, ruleProgress, type Checks } from "./rules";
+import { SCORE_FACTORS, SCORE_MAX, byScore, planPick, scoredCards, shortlist } from "./shortlist";
 import { FNO_DEFAULT } from "./fnoDefault";
 import { addDays, weekday } from "./history";
 import { chunks, parseHistory } from "./historyApi";
@@ -17,7 +21,7 @@ import {
   type JournalTrade, type Leg,
 } from "./journal";
 import {
-  emptyState, fetchedBars, fnoOf, getBars, normaliseSettings, normaliseState, pruneDays,
+  EMPTY_NOTE, emptyState, fetchedBars, first15Of, fnoOf, getBars, normaliseSettings, normaliseState, pruneDays,
   type BarsState, type IntradayState, type Packed,
 } from "./store";
 import { decideSync, mergeStates } from "./sync";
@@ -301,29 +305,192 @@ describe("the board", () => {
     expect(b.missing).toHaveLength(223);
   });
 
-  it("sorting by grade: best grade, then a clear path to the target, then reward-to-risk", () => {
+  it("every tradable stock gets a first card and a score; skips get none", () => {
     const bars = twoFiles();
     for (const sym of Object.keys(DAY2)) bars.fetched[sym] = history(sym);
-    const rows = buildBoard(bars, state, FNO_DEFAULT).rows.filter((r) => r.width < 0.1).sort(byGrade);
-    const rank = { A: 2, B: 1, skip: 0 } as const;
-    const key = (r: (typeof rows)[number]) => {
-      const t = topCard(r.plan!);
-      return [rank[r.plan!.best], t && t.inTheWay.length === 0 ? 1 : 0, t?.atNear?.rr ?? 0] as const;
-    };
+    const rows = buildBoard(bars, state, FNO_DEFAULT).rows.filter((r) => r.width < 0.1);
     expect(rows.length).toBe(39);
-    for (let k = 1; k < rows.length; k += 1) {
-      const a = key(rows[k - 1]!), b = key(rows[k]!);
-      const order = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-      expect(order).toBeGreaterThanOrEqual(0);
-    }
     for (const r of rows) {
-      const t = topCard(r.plan!);
-      if (r.plan!.best === "skip") expect(t).toBeNull();
+      expect(r.complete).toBe(true);
+      if (r.plan!.best === "skip") expect(r.pick).toBeNull();
       else {
-        expect(t!.status).toBe(r.plan!.best);
-        expect(t!.atNear!.rr).toBeGreaterThanOrEqual(1.5);
+        expect(r.pick!.card.status).not.toBe("skip");
+        expect(r.pick!.card.atNear!.rr).toBeGreaterThanOrEqual(1.5);
+        expect(r.pick!.score.score).toBeGreaterThanOrEqual(1);
+        expect(r.pick!.score.score).toBeLessThanOrEqual(SCORE_MAX);
       }
     }
+  });
+});
+
+// ---- the shortlist --------------------------------------------------------------------
+
+const state = emptyState();
+
+describe("the shortlist", () => {
+  const board = () => {
+    const bars = twoFiles();
+    for (const sym of Object.keys(DAY2)) bars.fetched[sym] = history(sym);
+    return buildBoard(bars, state, FNO_DEFAULT).rows.filter((r) => r.width < 0.1);
+  };
+
+  it("the factor table adds up to 10 and every factor names a lesson", () => {
+    expect(SCORE_MAX).toBe(10);
+    expect(new Set(SCORE_FACTORS.map((f) => f.id)).size).toBe(SCORE_FACTORS.length);
+    for (const f of SCORE_FACTORS) {
+      expect(f.lesson).toMatch(/^\d+\.\d+$/);
+      expect(f.label.length).toBeGreaterThan(10);
+    }
+  });
+
+  it("a score is the sum of the points earned, never below zero, and a skip earns nothing", () => {
+    for (const r of board()) {
+      for (const { card, score } of scoredCards(r.plan!)) {
+        const sum = score.hits.reduce((s, h) => s + h.got, 0);
+        expect(score.score).toBe(Math.max(0, sum));
+        expect(score.max).toBe(SCORE_MAX);
+        for (const h of score.hits) expect(h.got).toBe(h.state === true ? h.points : 0);
+        if (card.status === "skip") expect(score.hits.filter((h) => h.points > 0).every((h) => h.got === 0)).toBe(true);
+        if (card.status === "A") expect(score.hits.find((h) => h.id === "grade_a")!.got).toBe(2);
+        if (card.status === "B") expect(score.hits.find((h) => h.id === "grade_a")!.got).toBe(0);
+      }
+    }
+  });
+
+  it("the first card of a stock is its best-scoring tradable card", () => {
+    for (const r of board()) {
+      if (!r.pick) continue;
+      const best = Math.max(...scoredCards(r.plan!).filter((x) => x.card.status !== "skip" && x.card.window).map((x) => x.score.score));
+      expect(r.pick.score.score).toBe(best);
+      expect(planPick(r.plan!)!.card.key).toBe(r.pick.card.key);
+    }
+  });
+
+  it("keeps the asked number of stocks, best score first, and only ones with complete history", () => {
+    const rows = board();
+    const six = shortlist(rows, 6);
+    expect(six.length).toBe(6);
+    for (let k = 1; k < six.length; k += 1) expect(six[k - 1]!.pick!.score.score).toBeGreaterThanOrEqual(six[k]!.pick!.score.score);
+    const rest = rows.filter((r) => r.pick && !six.includes(r));
+    const worstIn = Math.min(...six.map((r) => r.pick!.score.score));
+    for (const r of rest) expect(r.pick!.score.score).toBeLessThanOrEqual(worstIn);
+    expect(shortlist(rows, 3).map((r) => r.sym)).toEqual(six.slice(0, 3).map((r) => r.sym));
+    // The order is a total order: sorting twice, or from a shuffled start, gives the same list.
+    expect([...rows].reverse().sort(byScore).map((r) => r.sym)).toEqual([...rows].sort(byScore).map((r) => r.sym));
+
+    const bare = buildBoard(twoFiles(), state, FNO_DEFAULT).rows.filter((r) => r.width < 0.1);
+    expect(bare.every((r) => !r.complete)).toBe(true);
+    expect(shortlist(bare, 6)).toEqual([]);
+  });
+
+  it("missing history leaves a factor unknown instead of guessing", () => {
+    const bare = buildBoard(twoFiles(), state, FNO_DEFAULT).rows.filter((r) => r.width < 0.1 && r.pick);
+    expect(bare.length).toBeGreaterThan(0);
+    for (const r of bare) {
+      const month = r.pick!.score.hits.find((h) => h.id === "monthly_with")!;
+      expect(month.state).toBeNull();
+      expect(month.got).toBe(0);
+      expect(r.pick!.score.unknown).toBeGreaterThanOrEqual(1);
+    }
+  });
+});
+
+// ---- the level map ----------------------------------------------------------------------
+
+describe("the level map", () => {
+  const ctxOf = () => {
+    const bars = twoFiles();
+    bars.fetched.TATACONSUM = history("TATACONSUM");
+    return rowFor("TATACONSUM", "2027-01-01", "2027-01-04", bars, state, FNO_DEFAULT)!;
+  };
+
+  it("labels never overlap and keep their order", () => {
+    expect(spread([10, 11, 12, 100], 15, 7.5, 400)).toEqual([10, 25, 40, 100]);
+    expect(spread([380, 390, 395], 15, 7.5, 400)).toEqual([370, 385, 400]);
+    expect(spread([], 15, 0, 100)).toEqual([]);
+    const row = ctxOf();
+    const levels = namedLevels(row.ctx!);
+    for (const zoom of ["near", "wide", "all"] as const) {
+      const range = mapRange(row.lv, levels, zoom);
+      const { shown, above, below } = placeLevels(levels, range, 440);
+      for (let k = 1; k < shown.length; k += 1) {
+        expect(shown[k]!.labelY - shown[k - 1]!.labelY).toBeGreaterThanOrEqual(15 - 1e-9);
+        expect(shown[k]!.price).toBeLessThan(shown[k - 1]!.price);
+      }
+      const ids = [...shown.flatMap((p) => p.ids), ...above.map((l) => l.id), ...below.map((l) => l.id)];
+      expect(ids.sort()).toEqual(levels.map((l) => l.id).sort());
+      if (zoom === "all") { expect(above).toEqual([]); expect(below).toEqual([]); }
+    }
+  });
+
+  it("is drawn to scale, and a price that must be seen widens the view", () => {
+    const row = ctxOf();
+    const levels = namedLevels(row.ctx!);
+    const near = mapRange(row.lv, levels, "near");
+    expect(near.lo).toBeLessThan(row.lv.s1);
+    expect(near.hi).toBeGreaterThan(row.lv.r1);
+    expect(yOf(near.hi, near, 440)).toBe(0);
+    expect(yOf(near.lo, near, 440)).toBe(440);
+    expect(priceAt(yOf(row.lv.p, near, 440), near, 440)).toBeCloseTo(row.lv.p, 6);
+    const mid = (row.lv.r1 + row.lv.s1) / 2;
+    expect(yOf(mid, near, 440)).toBeCloseTo((yOf(row.lv.r1, near, 440) + yOf(row.lv.s1, near, 440)) / 2, 6);
+    const wider = mapRange(row.lv, levels, "near", [row.lv.r2, NaN]);
+    expect(wider.hi).toBeGreaterThan(row.lv.r2);
+    expect(wider.lo).toBeLessThan(row.lv.s1);
+  });
+});
+
+// ---- checklist progress and the first 15 minutes --------------------------------------------
+
+describe("progress towards a grade", () => {
+  const none = Object.fromEntries(CHECK_ORDER.map((id) => [id, null])) as Checks;
+  const A = GRADE_RULES.find((r) => r.grade === "A")!, B = GRADE_RULES.find((r) => r.grade === "B")!;
+
+  it("counts what has passed, what is open and what has failed", () => {
+    const start = ruleProgress(A, none);
+    expect(start).toMatchObject({ grade: "A", state: "open", total: 10, pass: 0, open: 10, fail: 0 });
+    expect(ruleProgress(B, none).total).toBe(8);
+
+    const morning: Checks = { ...none, with_trend: true, narrow: true, not_wide: true, daily_side: true, zone_ok: true, rr: true,
+                              weekly_with: true, weekly_ok: true, monthly_ok: true };
+    const a = ruleProgress(A, morning);
+    expect([a.pass, a.open, a.fail]).toEqual([7, 3, 0]);
+    expect(a.pass + a.open + a.fail).toBe(a.total);
+
+    // Either the 20 EMA or the volume is enough: one requirement, not two.
+    const done = ruleProgress(A, { ...morning, time: true, vwap: true, ema: false, volume: true });
+    expect(done).toMatchObject({ state: "pass", pass: 10, open: 0, fail: 0 });
+    const lost = ruleProgress(A, { ...morning, time: true, vwap: true, ema: false, volume: false });
+    expect(lost).toMatchObject({ state: "fail", fail: 1 });
+    expect(ruleProgress(B, { ...morning, time: true, vwap: true, ema: false, volume: false })).toMatchObject({ state: "pass", pass: 8 });
+  });
+
+  it("agrees with the grade on every card of the board", () => {
+    const bars = twoFiles();
+    for (const sym of Object.keys(DAY2)) bars.fetched[sym] = history(sym);
+    for (const r of buildBoard(bars, state, FNO_DEFAULT).rows.filter((x) => x.width < 0.1)) {
+      for (const c of r.plan!.cards) {
+        const a = ruleProgress(A, c.checks), b = ruleProgress(B, c.checks);
+        if (c.grade.possible === "A") expect(a.fail).toBe(0);
+        if (c.grade.possible === "C") { expect(a.fail).toBeGreaterThan(0); expect(b.fail).toBeGreaterThan(0); }
+        if (c.grade.confirmed === "B") expect(b.state).toBe("pass");
+      }
+    }
+  });
+});
+
+describe("the first 15 minutes", () => {
+  const note = (p: Partial<typeof EMPTY_NOTE>) => ({ ...EMPTY_NOTE, ...p });
+  it("is the highest price minus the lowest of 09:15 to 09:30", () => {
+    expect(first15Of(note({ hi15: "1102.4", lo15: "1094.4" }))).toEqual({ hi: 1102.4, lo: 1094.4, range: 8 });
+    expect(first15Of(note({ hi15: "1102.4" }))).toBeNull();
+    expect(first15Of(note({ hi15: "1090", lo15: "1095" }))).toBeNull();
+    expect(first15Of(note({ hi15: "1095", lo15: "1095" }))).toBeNull();
+    expect(first15Of(note({}))).toBeNull();
+  });
+  it("still reads an older note that held the range itself", () => {
+    expect(first15Of(note({ range15: "8" }))).toEqual({ hi: null, lo: null, range: 8 });
+    expect(first15Of(note({ range15: "8", hi15: "1102.4", lo15: "1094.4" }))!.hi).toBe(1102.4);
   });
 });
 
@@ -457,5 +624,58 @@ describe("the history button", () => {
     expect(job.ok).toHaveLength(12);
     expect(Object.keys(job.failed)).toHaveLength(8);
     expect(Object.values(job.failed).every((m) => m === "timeout")).toBe(true);
+  });
+});
+
+// ---- fetching the bhavcopy ------------------------------------------------------------------
+
+describe("the NSE file button", () => {
+  it("names the day's file the way NSE does", () => {
+    expect(bhavFileName("2027-01-01")).toBe("sec_bhavdata_full_01012027.csv");
+    expect(bhavFileName("2026-12-31")).toBe("sec_bhavdata_full_31122026.csv");
+    expect(bhavFileUrl("2027-01-01")).toBe("https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_01012027.csv");
+  });
+
+  it("starts on the last trading day: today only once the evening file can be out", () => {
+    const ist = (iso: string, hhmm: string) => new Date(`${iso}T${hhmm}:00+05:30`);
+    expect(lastTradingDay(ist("2027-01-02", "08:00"))).toBe("2027-01-01");   // Saturday morning -> Friday
+    expect(lastTradingDay(ist("2027-01-03", "21:00"))).toBe("2027-01-01");   // Sunday night -> Friday
+    expect(lastTradingDay(ist("2027-01-04", "07:30"))).toBe("2027-01-01");   // Monday morning -> Friday
+    expect(lastTradingDay(ist("2027-01-04", "18:59"))).toBe("2027-01-01");   // Monday, before the file is out
+    expect(lastTradingDay(ist("2027-01-04", "19:00"))).toBe("2027-01-04");   // Monday evening -> Monday
+    expect(lastTradingDay(ist("2027-01-05", "00:30"))).toBe("2027-01-04");   // just after midnight -> Monday
+    expect(lastTradingDay(ist("2027-01-05", "09:00"))).toBe("2027-01-04");   // Tuesday morning -> Monday
+    // The answer does not depend on the computer's own time zone: same instant, written in UTC.
+    expect(lastTradingDay(new Date("2027-01-04T13:30:00Z"))).toBe("2027-01-04");
+  });
+
+  const answer = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status });
+
+  it("hands back the text NSE's file holds, and a fetched file builds the same board as an uploaded one", async () => {
+    let asked = "";
+    const got = await fetchBhavcopy("2027-01-01", async (url) => {
+      asked = url;
+      return new Response(JSON.stringify({ name: "sec_bhavdata_full_01012027.csv", text: bhav0101 }), { status: 200 });
+    });
+    expect(asked.endsWith("/api/journal/intraday/bhavcopy?date=2027-01-01")).toBe(true);
+    expect(got.name).toBe("sec_bhavdata_full_01012027.csv");
+    const file = parseBhavcopy(got.text);
+    expect(file.date).toBe("2027-01-01");
+    expect(file.rows.length).toBe(parseBhavcopy(bhav0101).rows.length);
+  });
+
+  it("says plainly why nothing came, and never fails silently", async () => {
+    const kind = async (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof BhavError ? e.kind : `other:${String(e)}`));
+    expect(await kind(fetchBhavcopy("2027-01-02", answer(404, { error: "NSE has no file for that day" })))).toBe("missing");
+    expect(await kind(fetchBhavcopy("2027-01-01", answer(403, {})))).toBe("signin");
+    expect(await kind(fetchBhavcopy("2027-01-01", answer(400, {})))).toBe("date");
+    expect(await kind(fetchBhavcopy("2027-01-01", answer(502, { error: "NSE answered 403" })))).toBe("server");
+    expect(await kind(fetchBhavcopy("2027-01-01", answer(200, { text: "" })))).toBe("server");
+    expect(await kind(fetchBhavcopy("2027-01-01", async () => { throw new TypeError("Failed to fetch"); }))).toBe("offline");
+    expect(await kind(fetchBhavcopy("2027-01-01", async () => new Response("<html>gateway</html>", { status: 200 })))).toBe("offline");
+    // A bad day never reaches the server.
+    expect(await kind(fetchBhavcopy("1-1-2027", async () => { throw new Error("must not be called"); }))).toBe("date");
+    const e = await fetchBhavcopy("2027-01-02", answer(404, {})).catch((x: unknown) => x);
+    expect((e as BhavError).message).toMatch(/holiday|weekend/);
   });
 });

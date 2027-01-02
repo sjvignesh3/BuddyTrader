@@ -39,6 +39,10 @@ export interface SignalDraft {
 
 export interface DayNote {
   open: string;
+  /** Highest and lowest price of 09:15 to 09:30 (the first three 5-minute candles). */
+  hi15?: string;
+  lo15?: string;
+  /** Older notes held the range itself. Still read when the high and low are absent. */
   range15: string;
   picked: boolean;
   signals: Record<string, SignalDraft>;
@@ -82,6 +86,7 @@ export function normaliseSettings(raw: unknown): IntradaySettings {
     stopFloorPct: posNum(r.stopFloorPct, d.stopFloorPct, -1), adrFloorPct: posNum(r.adrFloorPct, d.adrFloorPct, -1),
     maxTradesPerDay: posNum(r.maxTradesPerDay, d.maxTradesPerDay), dailyLossR: posNum(r.dailyLossR, d.dailyLossR),
     weeklyLossR: posNum(r.weeklyLossR, d.weeklyLossR), monthlyLossR: posNum(r.monthlyLossR, d.monthlyLossR),
+    shortlist: Math.min(15, Math.max(3, Math.round(posNum(r.shortlist, d.shortlist)))),
     rates: Object.fromEntries(Object.entries(DEFAULT_RATES).map(([k, v]) => [k, posNum(rates[k], v, -1)])) as unknown as IntradaySettings["rates"],
   };
 }
@@ -112,6 +117,22 @@ export function fnoOf(s: IntradayState): { list: FnoList; asOf: string; bundled:
 
 export const EMPTY_NOTE: DayNote = { open: "", range15: "", picked: false, signals: {} };
 export const EMPTY_SIGNAL: SignalDraft = { time: "", close: "", low: "", high: "", vwapOk: null, emaOk: null, volOk: null };
+
+export interface First15 { hi: number | null; lo: number | null; range: number }
+
+const num = (s: string | undefined): number => (s != null && s.trim() !== "" && Number.isFinite(Number(s)) ? Number(s) : NaN);
+
+/**
+ * The first 15 minutes (09:15 to 09:30) from a day note: the highest price minus
+ * the lowest. Null until both are typed, the high is not below the low, and the
+ * two differ. An older note that held the range itself is still read.
+ */
+export function first15Of(note: DayNote): First15 | null {
+  const hi = num(note.hi15), lo = num(note.lo15);
+  if (hi > 0 && lo > 0) return hi > lo ? { hi, lo, range: Math.round((hi - lo) * 100) / 100 } : null;
+  const r = num(note.range15);
+  return r > 0 && !(hi > 0) && !(lo > 0) ? { hi: null, lo: null, range: r } : null;
+}
 
 export function dayNote(s: IntradayState, session: string, sym: string): DayNote {
   return s.day[session]?.[sym] ?? EMPTY_NOTE;

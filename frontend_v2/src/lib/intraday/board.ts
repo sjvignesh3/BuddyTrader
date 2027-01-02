@@ -10,8 +10,9 @@
 // -----------------------------------------------------------------------------
 import { computeLevels, widthClass, type Levels, type WidthClass } from "../learnCpr";
 import type { FnoList } from "./bhavcopy";
-import { buildContext, inferTick, stockPlan, type Card, type CardStatus, type StockContext, type StockPlan } from "./engine";
+import { buildContext, inferTick, stockPlan, type StockContext, type StockPlan } from "./engine";
 import { corporateActionBreak, crossCheck, mergeBars, nextWeekday, type Bar, type Mismatch } from "./history";
+import { planPick, type Pick } from "./shortlist";
 import { fetchedBars, fileDates, nseBars, type BarsState, type IntradayState } from "./store";
 
 export interface DataStatus {
@@ -42,6 +43,10 @@ export interface BoardRow {
   leaving: boolean;
   ctx: StockContext | null;
   plan: StockPlan | null;
+  /** The card to look at first, with its shortlist score. Null when nothing is tradable. */
+  pick: Pick | null;
+  /** Weekly CPR, monthly CPR and ADR are all known, so the score is not a guess. */
+  complete: boolean;
   data: DataStatus;
 }
 
@@ -80,11 +85,13 @@ export function rowFor(sym: string, fileDate: string, session: string, bars: Bar
     sym, session, bars: mergeBars(other, nse), manual: typed ?? null, tick,
     lot: fno.stocks[sym]?.lot ?? null, leaving: fno.stocks[sym]?.leaving ?? false,
   });
+  const plan = ctx ? stockPlan(ctx, state.settings) : null;
   return {
     sym, bar, lv, width: lv.width_pct, cls: widthClass(lv.width_pct), tick,
     turnoverCr: Math.round(turnover ?? 0) / 100,
     lot: fno.stocks[sym]?.lot ?? 0, leaving: fno.stocks[sym]?.leaving ?? false,
-    ctx, plan: ctx ? stockPlan(ctx, state.settings) : null,
+    ctx, plan, pick: plan ? planPick(plan) : null,
+    complete: !!ctx && ctx.wk != null && ctx.mo != null && ctx.adr != null,
     data: {
       nseDays: nse.length, fetchedAt: f?.at ?? null, fetchedDays: other.length,
       typed: !!typed && (!!typed.wk || !!typed.mo || typed.adr != null || !!typed.prev2),
@@ -115,32 +122,7 @@ export function buildBoard(bars: BarsState, state: IntradayState, fno: FnoList, 
   return { fileDate: date, session, rows, missing: missing.sort() };
 }
 
-const RANK: Record<CardStatus, number> = { A: 2, B: 1, skip: 0 };
-
-/**
- * The card to look at first: the best grade, then a clear path to the target,
- * then the most reward for the risk at the nearest valid close. These are
- * facts about the levels, not a forecast.
- */
-export function topCard(plan: StockPlan): Card | null {
-  const live = plan.cards.filter((c) => c.status !== "skip" && c.atNear);
-  if (!live.length) return null;
-  return [...live].sort((a, b) =>
-    RANK[b.status] - RANK[a.status]
-    || a.inTheWay.length - b.inTheWay.length
-    || (b.atNear?.rr ?? 0) - (a.atNear?.rr ?? 0))[0] ?? null;
-}
-
-/** Best grade first; then a clear path to the target; then more reward for the risk; then the narrower CPR. */
-export function byGrade(a: BoardRow, b: BoardRow): number {
-  const ra = a.plan ? RANK[a.plan.best] : -1, rb = b.plan ? RANK[b.plan.best] : -1;
-  if (ra !== rb) return rb - ra;
-  const ta = a.plan ? topCard(a.plan) : null, tb = b.plan ? topCard(b.plan) : null;
-  const clear = (t: Card | null) => (t && t.inTheWay.length === 0 ? 1 : 0);
-  return clear(tb) - clear(ta) || (tb?.atNear?.rr ?? 0) - (ta?.atNear?.rr ?? 0) || a.width - b.width;
-}
-
 /** What the plan still lacks for a full morning grade. */
 export function needsHistory(row: BoardRow): boolean {
-  return !row.ctx || row.ctx.wk == null || row.ctx.mo == null || row.ctx.adr == null;
+  return !row.complete;
 }

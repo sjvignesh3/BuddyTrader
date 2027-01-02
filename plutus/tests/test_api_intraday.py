@@ -175,6 +175,83 @@ class TestHistoryRoute:
         assert bars is None and "throttled" in err
 
 
+BHAV = "/api/journal/intraday/bhavcopy"
+BHAV_TEXT = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE\n"
+             "TCS, EQ, 01-Jan-2027, 3900.00, 3905.00, 3950.00, 3890.00, 3940.00, 3941.50\n")
+
+
+class _Res:
+    def __init__(self, status_code=200, content=b""):
+        self.status_code = status_code
+        self.content = content
+
+
+class _Session:
+    def __init__(self, res=None, exc=None):
+        self.res, self.exc, self.calls = res, exc, []
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append((url, headers, timeout))
+        if self.exc:
+            raise self.exc
+        return self.res
+
+
+class TestBhavcopy:
+    def test_file_name_for_a_date(self):
+        assert intraday.bhav_name("2027-01-01") == "sec_bhavdata_full_01012027.csv"
+        assert intraday.bhav_name("2026-12-31") == "sec_bhavdata_full_31122026.csv"
+
+    @pytest.mark.parametrize("bad", ["", None, "01-01-2027", "2027-1-1", "2027-02-30", "2999-01-01", "1999-01-01",
+                                     "2027-01-01/../x", "2027-01-01?x=1", " 2027-01-01", 20270101])
+    def test_only_a_real_date_is_accepted(self, bad):
+        with pytest.raises(ValueError):
+            intraday.bhav_name(bad)
+
+    def test_asks_nse_archive_like_a_browser(self):
+        s = _Session(_Res(200, BHAV_TEXT.encode()))
+        text, err, status = intraday.fetch_bhavcopy("2027-01-01", session=s)
+        assert (text, err, status) == (BHAV_TEXT, None, 200)
+        url, headers, timeout = s.calls[0]
+        assert url == "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_01012027.csv"
+        assert "Mozilla" in headers["User-Agent"] and timeout == intraday.NSE_TIMEOUT_S
+
+    def test_a_byte_order_mark_is_dropped(self):
+        s = _Session(_Res(200, b"\xef\xbb\xbf" + BHAV_TEXT.encode()))
+        assert intraday.fetch_bhavcopy("2027-01-01", session=s)[0] == BHAV_TEXT
+
+    @pytest.mark.parametrize("res,exc,status,needle", [
+        (_Res(404, b"<html>not found</html>"), None, 404, "no file"),
+        (_Res(403, b"denied"), None, 502, "403"),
+        (_Res(200, b"<html>Access Denied</html>"), None, 502, "not with the bhavcopy"),
+        (_Res(200, b"x" * (intraday.MAX_BHAV_BYTES + 1)), None, 502, "too large"),
+        (None, TimeoutError("slow"), 502, "could not be reached"),
+    ])
+    def test_failures_never_raise_and_say_what_happened(self, res, exc, status, needle):
+        text, err, got = intraday.fetch_bhavcopy("2027-01-01", session=_Session(res, exc))
+        assert text is None and got == status and needle in err
+
+    def test_route_hands_the_text_back(self, client, monkeypatch):
+        monkeypatch.setattr(intraday, "fetch_bhavcopy", lambda d: (BHAV_TEXT, None, 200))
+        r = client.get(BHAV, params={"date": "2027-01-01"})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"date": "2027-01-01", "name": "sec_bhavdata_full_01012027.csv", "source": "nse", "text": BHAV_TEXT}
+
+    def test_route_passes_on_a_missing_day_as_404(self, client, monkeypatch):
+        monkeypatch.setattr(intraday, "fetch_bhavcopy", lambda d: (None, "NSE has no file for that day", 404))
+        r = client.get(BHAV, params={"date": "2027-01-02"})
+        assert r.status_code == 404 and "no file" in r.json()["error"]
+
+    def test_route_reports_an_nse_failure_as_502(self, client, monkeypatch):
+        monkeypatch.setattr(intraday, "fetch_bhavcopy", lambda d: (None, "NSE answered 403", 502))
+        assert client.get(BHAV, params={"date": "2027-01-01"}).status_code == 502
+
+    @pytest.mark.parametrize("params", [{}, {"date": "yesterday"}, {"date": "2999-01-01"}, {"date": "2027-01-01/../../etc"}])
+    def test_bad_date_is_a_400_and_nse_is_not_asked(self, client, monkeypatch, params):
+        monkeypatch.setattr(intraday, "fetch_bhavcopy", lambda d: pytest.fail("must not fetch"))
+        assert client.get(BHAV, params=params).status_code == 400
+
+
 class TestWiring:
     def test_table_is_in_the_personal_backup(self):
         from plutus.backup import personal
@@ -183,4 +260,5 @@ class TestWiring:
     def test_paths_are_behind_the_credential_gate(self):
         from plutus.api import auth
         assert any(HISTORY.startswith(p) for p in auth.PROTECTED_PREFIXES)
+        assert any(BHAV.startswith(p) for p in auth.PROTECTED_PREFIXES)
         assert "POST" in auth.WRITE_METHODS    # history is owner-only

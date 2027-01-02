@@ -2,8 +2,8 @@
 Intraday tools routes — /api/journal/intraday (migration 033).
 
 The Intraday tools (/intraday) compute everything in the browser and keep
-their data there, so they work signed out and with this API down. Two
-things are offered here, both optional:
+their data there, so they work signed out and with this API down. Three
+things are offered here, all optional:
 
   GET/PUT /api/journal/intraday
       Mirror of the browser's document (settings, typed values, the day's
@@ -20,6 +20,16 @@ things are offered here, both optional:
       stock failing never fails the call; each failure is reported by name
       so the page can ask the user to type that stock's values instead.
       POST, so the shared-credential gate makes it owner-only.
+
+  GET /api/journal/intraday/bhavcopy?date=YYYY-MM-DD
+      NSE's "Full Bhavcopy and Security Deliverable data" file for one day
+      (sec_bhavdata_full_DDMMYYYY.csv), read from NSE's public archive on
+      request and handed back as text. A browser cannot read that archive
+      itself (NSE sends no cross-origin header), so this route is the
+      button's only way; the page always keeps the upload button and a
+      direct link beside it. Nothing is stored. The date is the only input
+      and the host is fixed, so the route cannot be pointed anywhere else.
+      404 when NSE has no file for the day (weekend, holiday, not out yet).
 
 Prices are returned as Yahoo gives them with ``auto_adjust=False``: split
 adjusted, not dividend adjusted, which is what a chart shows. The browser
@@ -47,6 +57,21 @@ HISTORY_PERIOD = "6mo"
 _SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9&\-]{0,19}$")
 
 Bar = List[Any]  # [date, open, high, low, close, volume]
+
+# NSE's archive of daily reports. The same file the "All Reports" page links to.
+NSE_BHAV_URL = "https://nsearchives.nseindia.com/products/content/{name}"
+NSE_REPORTS_PAGE = "https://www.nseindia.com/all-reports"
+# NSE drops requests that do not look like a browser.
+NSE_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"),
+    "Accept": "text/csv,text/plain,*/*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": NSE_REPORTS_PAGE,
+}
+NSE_TIMEOUT_S = 25
+MAX_BHAV_BYTES = 5_000_000
+_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
 
 def _rows(res: Any) -> List[Dict[str, Any]]:
@@ -98,6 +123,56 @@ def clean_symbols(raw: Any) -> List[str]:
         if sym not in out:
             out.append(sym)
     return out
+
+
+def bhav_name(date_iso: Any) -> str:
+    """'2027-01-01' -> 'sec_bhavdata_full_01012027.csv'. ValueError on anything but a real past or present date."""
+    import datetime as dt
+
+    m = _DATE_RE.match(date_iso) if isinstance(date_iso, str) else None
+    if not m:
+        raise ValueError("date must be YYYY-MM-DD")
+    try:
+        day = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        raise ValueError("date is not a real day")
+    # A day ahead is allowed for servers running behind India's clock.
+    if day > dt.date.today() + dt.timedelta(days=1):
+        raise ValueError("date is in the future")
+    if day.year < 2010:
+        raise ValueError("date is too old")
+    return f"sec_bhavdata_full_{day:%d%m%Y}.csv"
+
+
+def fetch_bhavcopy(date_iso: str, session: Any = None) -> Tuple[Optional[str], Optional[str], int]:
+    """NSE's full bhavcopy for one day as text.
+
+    Returns (text, error, status): status is 200 with the text, 404 when NSE
+    has no file for the day, 502 for anything else. Never raises for a
+    network failure; a bad date raises ValueError (from ``bhav_name``).
+    """
+    name = bhav_name(date_iso)
+    url = NSE_BHAV_URL.format(name=name)
+    try:
+        if session is None:
+            import requests  # lazy, tests inject a fake
+            session = requests
+        res = session.get(url, headers=NSE_HEADERS, timeout=NSE_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - the page falls back to the upload button
+        logger.warning("bhavcopy fetch failed for %s: %s", date_iso, exc)
+        return None, f"NSE could not be reached ({type(exc).__name__})", 502
+    if res.status_code == 404:
+        return None, "NSE has no file for that day", 404
+    if res.status_code != 200:
+        return None, f"NSE answered {res.status_code}", 502
+    body = res.content or b""
+    if len(body) > MAX_BHAV_BYTES:
+        return None, "NSE's answer is too large to be the bhavcopy", 502
+    text = body.decode("utf-8-sig", errors="replace")
+    head = text[:400].upper()
+    if "SYMBOL" not in head or "SERIES" not in head or "CLOSE_PRICE" not in head:
+        return None, "NSE answered, but not with the bhavcopy file", 502
+    return text, None, 200
 
 
 def frame_to_bars(df: Any) -> List[Bar]:
@@ -229,3 +304,12 @@ def register_intraday_routes(app: Any, cli: Any,
             else:
                 errors[sym] = err or "no data"
         return {"bars": bars, "errors": errors, "source": "yahoo", "period": HISTORY_PERIOD}
+
+    @app.get("/api/journal/intraday/bhavcopy")
+    @guard
+    def get_bhavcopy(date: str = "") -> dict:
+        name = bhav_name(date)
+        text, err, status = fetch_bhavcopy(date)
+        if text is None:
+            raise HTTPException(status_code=status, detail=err or "no file")
+        return {"date": date, "name": name, "source": "nse", "text": text}
