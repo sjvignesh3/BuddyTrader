@@ -32,6 +32,7 @@ FILES = {
     "024_ipo_journal.sql": ["ipo_applications", "ipo_sells"],
     "025_notebook.sql": ["notebook_items"],
     "032_learn.sql": ["learn_progress"],
+    "033_intraday.sql": ["intraday_doc"],
 }
 
 

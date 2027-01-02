@@ -5,6 +5,7 @@ import ConsolePage from "./pages/ConsolePage";
 import HomePage from "./pages/HomePage";
 import JournalPage from "./pages/JournalPage";
 import LearnPage from "./pages/LearnPage";
+import IntradayPage from "./pages/IntradayPage";
 import ExpensesPage from "./pages/ExpensesPage";
 import GoldRoundupPage from "./pages/GoldRoundupPage";
 import PositionSizerPage from "./pages/PositionSizerPage";
@@ -43,6 +44,9 @@ export default function App() {
           {/* Learn is public for the same reason: static lessons and static
               example charts, progress kept in the browser, no API call. */}
           <Route path="/learn/*" element={<LearnPage />} />
+          {/* Intraday tools are public for the same reason: they compute in the
+              browser. Only the history button and the journal mirror use the API. */}
+          <Route path="/intraday/*" element={<IntradayPage />} />
           {/* Header's "Sign in" target: shows the lock screen while locked,
               bounces Home once unlocked. */}
           <Route

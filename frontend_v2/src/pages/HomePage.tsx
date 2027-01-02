@@ -41,6 +41,13 @@ const TOOLS: Tool[] = [
     accent: "from-sky-700 to-sky-500",
   },
   {
+    icon: "⏱️",
+    name: "Intraday",
+    desc: "CPR day-trading desk — narrow-CPR board from the NSE bhavcopy, graded trade cards with stop and target, sizer, checklist, paper and real journal, daily limits.",
+    to: "/intraday",
+    accent: "from-emerald-700 to-emerald-500",
+  },
+  {
     icon: "🧮",
     name: "Position Sizer",
     desc: "Risk-based quantity, cap-limit room, R-multiple targets, GTT ladders and portfolio heat — before you place the order.",
