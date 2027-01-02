@@ -68,7 +68,7 @@ export const part11: Part = {
         h("Three limits that matter for you"),
         note("fact", "1. NSE prices are delayed by 15 minutes on the free plan", "TradingView's data-coverage page lists NSE as delayed by 15 minutes without a paid plan, and the chart shows a \"15 min delayed\" badge. For studying past sessions in the evening this makes no difference at all. It matters only if you ever look at a live chart during market hours: the candle you see is a quarter of an hour old. Never place a real order from a delayed chart."),
         note("fact", "2. Paper Trading does not work on Indian stocks", "TradingView has a built-in simulator called Paper Trading, but its help page lists \"symbols listed on the Indian exchanges\" as non-tradable in it, citing NSE's data policy. So you cannot paper trade NSE stocks there. This course's own replay trainer and paper journal are what you will use instead."),
-        note("fact", "3. Bar replay on 5-minute candles needs a paid plan", "The free plan can replay daily and longer candles only. Replaying minute-by-minute history is a paid feature. The course's replay trainer covers this: 120 real sessions, candle by candle, on 5-minute data."),
+        note("fact", "3. Bar replay on 5-minute candles needs a paid plan", "The free plan can replay daily and longer candles only. Replaying minute-by-minute history is a paid feature. The course's replay trainer covers this: 300 real sessions, candle by candle, on 5-minute data."),
         cite(["TradingView: data coverage by exchange", COVERAGE],
              ["TradingView: non-tradable symbols in Paper Trading", "https://www.tradingview.com/support/solutions/43000719856-what-is-a-non-tradable-symbol-notification/"]),
         note("practice", "Your broker's chart", "Many Indian brokers build TradingView's charting into their own apps and websites, with live prices for their clients. Whether yours does, which tools it includes and how many indicators it allows is for you to check in the broker's app. If it does, the same skills from this part apply there."),
@@ -292,7 +292,7 @@ export const part11: Part = {
         note("key", "The tool is not the skill", "Nothing on this screen makes a decision. The CPR script draws arithmetic, the position tool does a division, replay hides candles. What you are building is the habit of asking the same questions in the same order — where is price on the map, is there a setup, where is the stop, is the reward enough — until you can do it in the time one candle takes to close."),
         quiz(ask("11.4-i1", "You want to practise 5-minute decisions candle by candle and you are on TradingView's free plan. Which is true?",
           ["Bar replay on 5-minute candles is available", "Bar replay there covers daily and longer candles only; use the course's replay trainer for 5-minute practice", "Replay does not exist on any plan", "Paper Trading will replay NSE stocks"], 1,
-          "Intraday replay is a paid feature. The course's trainer has 120 real 5-minute sessions.")),
+          "Intraday replay is a paid feature. The course's trainer has 300 real 5-minute sessions.")),
       ],
       quiz: [
         ask("11.4-q1", "What does a saved layout keep?",

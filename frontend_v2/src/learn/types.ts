@@ -170,6 +170,15 @@ export interface LearnIndex {
     ab_tight_stop: TradeBlock; ab_wider_stop: TradeBlock; ab_long: TradeBlock; ab_short: TradeBlock;
   };
   patterns: PatternRow[];
+  /**
+   * The practice pool: other F&O stocks that supply extra scenarios and replay
+   * sessions only (plutus/learn/practice.py). Nothing a lesson quotes is computed from it.
+   */
+  practice?: {
+    stocks: number; stock_days: number; first: string; last: string; dropped_days: number;
+    scenarios: number; replays: number;
+    backtest: { all: TradeBlock; by_grade: Record<string, TradeBlock>; by_kind: Record<string, TradeBlock> };
+  };
 }
 
 // ---- Content -------------------------------------------------------------------

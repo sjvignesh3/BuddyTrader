@@ -52,6 +52,12 @@ export default function ReplayTrainer() {
         Paper trading without market hours. A real session plays one 5-minute candle at a time with the stock and date
         hidden. Plan, enter, manage and exit as if it were live — every trade lands in your paper journal, costs included.
       </p>
+      {!ref && ix.data.practice && (
+        <p className="mt-1 text-xs text-brand-mute">
+          {all.length} sessions: {all.length - ix.data.practice.replays} from the course's {ix.data.source.stocks} stocks
+          and {ix.data.practice.replays} from other F&O stocks. Four in ten hold an A or B setup; you are not told which.
+        </p>
+      )}
       {!ref ? (
         <>
           <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">

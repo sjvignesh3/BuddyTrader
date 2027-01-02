@@ -122,6 +122,12 @@ export default function ScenarioTrainer() {
         A real session, stopped at one candle. Read the levels, decide — long, short or stay out — and only then see
         what happened. You are marked on the decision, not on the outcome: a correct decision can lose and a bad one can win.
       </p>
+      {ix.data.practice && (
+        <p className="mt-1 text-xs text-brand-mute">
+          {all.length} scenarios: {all.length - ix.data.practice.scenarios} from the course's {ix.data.source.stocks} stocks
+          and {ix.data.practice.scenarios} from other F&O stocks, all marked by the same rules and chosen by grade, never by outcome.
+        </p>
+      )}
       <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-2 text-sm">
         {([["Decided", `${decided.length} / ${all.length}`],
            ["Decision score", decided.length ? `${Math.round((credit / decided.length) * 100)}%` : "–"],

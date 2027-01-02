@@ -3,6 +3,8 @@ Build the Learn portal's real-data files from cached yfinance candles.
 
 Input  : <raw>/<SYMBOL>_5m.csv (60 trading days) and <SYMBOL>_1d.csv (2 years),
          as written by ``plutus.scripts.build_learn_data --fetch``.
+         <raw>/practice/<SYMBOL>_*.csv, optional: other F&O stocks, used only
+         for extra practice scenarios and replay sessions (plutus/learn/practice.py).
 Output : <out>/index.json            scenarios, replay list, examples, study tables
          <out>/days/<id>.json        one trading day of 5-minute candles + levels
          <out>/multi/<key>.json      four-day 15-minute windows (CPR sequences)
@@ -1203,8 +1205,27 @@ def _agg15(d: Day) -> List[List[Any]]:
     return out
 
 
+def _finish_special(s: Dict[str, Any], d: Day) -> None:
+    """Fill in a no-trade scenario: its zone and, for a chase past R3 / S3, what chasing would have done."""
+    s["zone"] = zone(d.c[s["i"]], d.lv)
+    if s["kind"] == "extended":
+        # What chasing would have done: stop under the trigger candle, 2R target.
+        i, direction = s["i"], s["dir"]
+        b = _buf(d.c[i])
+        stop = d.l[i] - b if direction > 0 else d.h[i] + b
+        risk = (d.c[i] - stop) * direction
+        if risk > 0:
+            ev = dict(i=i, dir=direction, entry=d.c[i], stop=r2(stop),
+                      target=r2(d.c[i] + direction * 2 * risk), risk=r2(risk),
+                      qty=min(math.floor(RISK_RS / risk), math.floor(MAX_POSITION_RS / d.c[i])))
+            s.update(entry=ev["entry"], stop=ev["stop"], target=ev["target"],
+                     rr=2.0, out=simulate(d, ev))
+
+
 def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
-          replays: int = 48) -> Dict[str, Any]:
+          replays: int = 48, practice_raw: Optional[Path] = None,
+          practice_symbols: Optional[List[str]] = None,
+          practice_tiers: Optional[List[Tuple[int, int]]] = None) -> Dict[str, Any]:
     rng = random.Random(SEED)
     by_sym = {s: load_days(raw, s) for s in symbols}
     by_sym = {s: ds for s, ds in by_sym.items() if ds}
@@ -1275,25 +1296,11 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
     rest = scenarios - len(picked)
     specials = inside_pool[: rest // 2] + ext_pool[: rest - rest // 2]
     for s in specials:
-        d = by_key[s["day"]]
-        s["zone"] = zone(d.c[s["i"]], d.lv)
-        if s["kind"] == "extended":
-            # What chasing would have done: stop under the trigger candle, 2R target.
-            i, direction = s["i"], s["dir"]
-            b = _buf(d.c[i])
-            stop = d.l[i] - b if direction > 0 else d.h[i] + b
-            risk = (d.c[i] - stop) * direction
-            if risk > 0:
-                ev = dict(i=i, dir=direction, entry=d.c[i], stop=r2(stop),
-                          target=r2(d.c[i] + direction * 2 * risk), risk=r2(risk),
-                          qty=min(math.floor(RISK_RS / risk), math.floor(MAX_POSITION_RS / d.c[i])))
-                s.update(entry=ev["entry"], stop=ev["stop"], target=ev["target"],
-                         rr=2.0, out=simulate(d, ev))
+        _finish_special(s, by_key[s["day"]])
     picked.extend(specials)
     rng.shuffle(picked)
 
-    scen_out = []
-    for n, s in enumerate(picked, 1):
+    def _scen_row(n: int, s: Dict[str, Any]) -> Dict[str, Any]:
         d = by_key[s["day"]]
         row = dict(id=f"s{n:03d}", day=day_id(d.key), i=s["i"], time=d.t[s["i"]],
                    kind=s["kind"], dir=s["dir"], grade=s["grade"],
@@ -1302,7 +1309,9 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
         for k in ("entry", "stop", "target", "rr", "risk", "risk_pct", "checks", "rvol", "qty", "out"):
             if k in s:
                 row[k] = s[k]
-        scen_out.append(row)
+        return row
+
+    scen_out = [_scen_row(n, s) for n, s in enumerate(picked, 1)]
 
     # --- replay days: stratified by width class, random within ---------------
     scen_days = {s["day"] for s in picked}
@@ -1347,9 +1356,9 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
     rng2 = random.Random(SEED + 1)
     used = scen_days | {k for k, v in ids.items() if any(r["id"] == v for r in replay_out)}
 
-    def _replay_row(d: Day) -> Dict[str, Any]:
+    def _replay_row(d: Day, graded: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
         row = dict(id=day_id(d.key), width=d.wclass, relation=d.rel, gapPct=round(d.gap_pct, 2))
-        tr = trades_by_day.get(d.key)
+        tr = (trades_by_day if graded is None else graded).get(d.key)
         if tr:
             row["rule"] = {k: tr[k] for k in ("i", "kind", "dir", "entry", "stop", "target",
                                                "rr", "grade", "risk_pct", "qty", "checks", "out")}
@@ -1405,6 +1414,39 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
         ex_out[key] = dict(e, day=day_id(e["day"]))
     daily_out.update(atr_daily)
 
+    # --- the practice pool: more scenarios and replay sessions ------------------
+    # From the other F&O stocks, and picked after everything above, so every
+    # earlier scenario id and day id is unchanged. None of these days reaches a
+    # study table or an example (plutus/learn/practice.py).
+    practice_info = None
+    if practice_raw is not None and practice_symbols:
+        from plutus.learn import practice as P
+
+        p_by_sym, p_dropped = P.load(practice_raw, practice_symbols, skip=list(by_sym))
+        p_days = [d for ds in p_by_sym.values() for d in ds]
+        p_trades, p_graded = P.scan(p_days)
+        for d in p_days:
+            by_key[d.key] = d
+        # One round per tier: (scenarios in all, replay sessions in all) once that
+        # round is done. Each round has its own generator and leaves out every
+        # stock-day an earlier round used, so adding a tier only ever appends.
+        p_used: set = set()
+        n_scen = n_replay = 0
+        for k, (want_scen, want_replay) in enumerate(practice_tiers or [(200, 200)]):
+            rng3 = random.Random(SEED + 2 + k)
+            p_scen = P.pick_scenarios(p_days, p_trades, p_graded, rng3, want_scen - len(scen_out), p_used)
+            for s in p_scen:
+                if "zone" not in s and s["kind"] in ("inside_cpr", "extended"):
+                    _finish_special(s, by_key[s["day"]])
+            first_n = len(scen_out) + 1
+            scen_out.extend(_scen_row(first_n + m, s) for m, s in enumerate(p_scen))
+            p_used |= {s["day"] for s in p_scen}
+            p_replays = P.pick_replays(p_days, p_graded, p_used, rng3, want_replay - len(replay_out))
+            replay_out.extend(_replay_row(d, p_graded) for d in p_replays)
+            n_scen += len(p_scen)
+            n_replay += len(p_replays)
+        practice_info = P.summary(p_by_sym, p_trades, p_dropped, n_scen, n_replay)
+
     multi = pick_multi(by_sym)
     (out / "days").mkdir(parents=True, exist_ok=True)
     (out / "multi").mkdir(parents=True, exist_ok=True)
@@ -1441,5 +1483,7 @@ def build(raw: Path, out: Path, symbols: List[str], *, scenarios: int = 72,
         backtest=summarise_trades(trades),
         patterns=pattern_stats(all_patterns),
     )
+    if practice_info:
+        index["practice"] = practice_info
     (out / "index.json").write_text(json.dumps(index, separators=(",", ":")))
     return index
